@@ -1,0 +1,54 @@
+{
+  "offset_rows": -15,
+  "test_accuracy": {
+    "model": 0.6728693246246655,
+    "majority_class": 0.5770512994965301,
+    "rule_sign_mid_minus_past_avg": 0.7768970835034245
+  },
+  "backtests": [
+    {
+      "n_trades": 317,
+      "gross_win_rate": 0.8201892744479495,
+      "gross_avg_bp": 2.104296870713356,
+      "net_avg_bp": -17.895703129286645,
+      "t_stat_naive": 8.93081313436768,
+      "avg_hold_rows": 208.9558359621451,
+      "prices": "original",
+      "confidence": 0.8,
+      "max_hold": 400
+    },
+    {
+      "n_trades": 317,
+      "gross_win_rate": 0.583596214511041,
+      "gross_avg_bp": 0.8583432753523994,
+      "net_avg_bp": -19.1416567246476,
+      "t_stat_naive": 3.7588207356518892,
+      "avg_hold_rows": 208.9558359621451,
+      "prices": "aligned",
+      "confidence": 0.8,
+      "max_hold": 400
+    },
+    {
+      "n_trades": 597,
+      "gross_win_rate": 0.8040201005025126,
+      "gross_avg_bp": 1.1371181259519858,
+      "net_avg_bp": -18.862881874048014,
+      "t_stat_naive": 14.372016502384025,
+      "avg_hold_rows": 48.31658291457286,
+      "prices": "original",
+      "confidence": 0.8,
+      "max_hold": 50
+    },
+    {
+      "n_trades": 597,
+      "gross_win_rate": 0.559463986599665,
+      "gross_avg_bp": 0.49820595956735925,
+      "net_avg_bp": -19.501794040432642,
+      "t_stat_naive": 6.000653779339205,
+      "avg_hold_rows": 48.31658291457286,
+      "prices": "aligned",
+      "confidence": 0.8,
+      "max_hold": 50
+    }
+  ]
+}
