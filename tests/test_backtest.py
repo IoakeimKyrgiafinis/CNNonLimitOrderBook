@@ -204,3 +204,58 @@ def test_forward_returns_stay_in_segment():
     r, valid = B.forward_returns(mid, seg, np.array([10, 45, 49, 60]), k=10)
     assert valid.tolist() == [True, False, False, True]
     assert r[0] == pytest.approx((mid[20] - mid[10]) / mid[10])
+
+
+# Fill model
+
+def flat_book(n, mid_px=100.0, spread=0.01):
+    mid = np.full(n, mid_px)
+    return mid, mid - spread / 2, mid + spread / 2
+
+
+@pytest.mark.parametrize("direction", [1, -1])
+def test_touch_fill_pays_the_spread_on_a_flat_path(direction):
+    n, spread = 120, 0.01
+    mid, bid, ask = flat_book(n, 100.0, spread)
+    end_row = np.arange(40, 100)
+    sig = sig_at(len(end_row), end_row, {50: direction})
+    touch = B.run_engine(sig, end_row, mid, one_segment(n), hold=10, fill="touch", bid=bid, ask=ask)
+    assert len(touch["gross_return"]) == 1
+    # long: (bid - ask) / ask ; short: -(ask - bid) / bid ; both are -spread / price
+    expected = -spread / (ask[0] if direction == 1 else bid[0])
+    assert touch["gross_return"][0] == pytest.approx(expected, rel=1e-12)
+    assert touch["gross_return"][0] == pytest.approx(-spread / 100.0, rel=1e-3)
+    mid_fill = B.run_engine(sig, end_row, mid, one_segment(n), hold=10, fill="mid")
+    assert mid_fill["gross_return"][0] == 0.0
+    assert touch["fill"] == "touch" and mid_fill["fill"] == "mid"
+
+
+def test_touch_fill_uses_entry_and_exit_rows_and_correct_side():
+    # bid/ask differ by row so the fills are identifiable
+    n = 60
+    mid = np.full(n, 100.0)
+    bid = 99.0 + np.arange(n) * 0.001
+    ask = 101.0 + np.arange(n) * 0.001
+    end_row = np.arange(10, 50)
+    seg = one_segment(n)
+    r = B.run_engine(sig_at(len(end_row), end_row, {20: 1}), end_row, mid, seg, hold=10,
+                     fill="touch", bid=bid, ask=ask)
+    e, x = int(r["entry_row"][0]), int(r["exit_row"][0])
+    assert (e, x) == (21, 31)
+    assert r["gross_return"][0] == pytest.approx((bid[x] - ask[e]) / ask[e])
+    r = B.run_engine(sig_at(len(end_row), end_row, {20: -1}), end_row, mid, seg, hold=10,
+                     fill="touch", bid=bid, ask=ask)
+    assert r["gross_return"][0] == pytest.approx(-(ask[x] - bid[e]) / bid[e])
+
+
+def test_touch_fill_requires_book_and_unknown_fill_rejected():
+    n = 30
+    mid = np.full(n, 100.0)
+    end_row = np.arange(5, 20)
+    sig = np.zeros(len(end_row), dtype=np.int64)
+    with pytest.raises(ValueError):
+        B.run_engine(sig, end_row, mid, one_segment(n), hold=5, fill="touch")
+    with pytest.raises(ValueError):
+        B.run_engine(sig, end_row, mid, one_segment(n), hold=5, fill="bogus")
+    with pytest.raises(ValueError):
+        B.run_engine(sig, end_row, mid, one_segment(n), hold=5, fill="touch", bid=mid[:-1], ask=mid)

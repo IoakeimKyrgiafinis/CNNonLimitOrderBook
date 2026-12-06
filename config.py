@@ -56,24 +56,85 @@ LABEL_MODES = {
 }
 DEFAULT_LABEL_MODE = "smoothed"
 
+# Longer-horizon labels, computed in numpy by export_sequences.py from rows.npz (not in SQL).
+# For each H in HORIZONS (rows; 50 = 5 s, 300 = 30 s, 600 = 60 s at 10 Hz), t = decision row:
+#   from_mid_h{H}: r = (mean(mid[t+1 .. t+H]) - mid[t]) / mid[t]; UP if r > LABEL_THRESHOLD,
+#                  DOWN if r < -LABEL_THRESHOLD, else FLAT
+#   cost_h{H}    : the "tradeable" label, what the touch-fill backtest earns with a forced
+#                  exit after H rows:  long_ret  = bid[t+1+H] / ask[t+1] - 1
+#                                      short_ret = (bid[t+1] - ask[t+1+H]) / bid[t+1]
+#                  UP if long_ret > fee, DOWN if short_ret > fee, else FLAT, with
+#                  fee = 2 * COST_FEE_BP_PER_SIDE * 1e-4
+# A label is valid only if rows t .. t+1+H all lie in the segment of t.
+HORIZONS = (50, 300, 600)
+# Maker-tier fee per side used by the cost labels. At the 10 bp retail taker fee almost
+# nothing would be UP/DOWN (a round trip would need > 20 bp in 5-60 s).
+# The measured mean spread is only ~0.0015 bp (1 tick = $0.01 on ~$70k), so crossing the touch costs
+# almost nothing: cost_h{H} is effectively "the move over H rows exceeds the 2 bp round-trip maker fee".
+COST_FEE_BP_PER_SIDE = 1.0
+# sweep.py / final.py do not train a label if any class has a smaller share than this in TRAIN
+# (cost_h50 has 1.69% UP: nearly untrainable). The label's y files are still exported.
+MIN_CLASS_SHARE = 0.02
+# from_mid_h50 is identical to from_mid (K_WINDOW = 50), so the sweep uses from_mid for the 5 s horizon.
+SWEEP_LABELS = ("from_mid", "from_mid_h300", "from_mid_h600", "cost_h50", "cost_h300", "cost_h600")
+# (model size, train stride, seq_len); first one is the reference
+SWEEP_VARIANTS = (("base", 1, 100), ("base", 10, 100), ("small", 10, 100), ("small", 10, 50))
+HORIZON_LABEL_KINDS = ("from_mid", "cost")
+HORIZON_LABELS = {                       # name -> (kind, horizon in rows)
+    f"{kind}_h{h}": (kind, h) for kind in HORIZON_LABEL_KINDS for h in HORIZONS
+}
+ALL_LABELS = tuple(LABEL_MODES) + tuple(HORIZON_LABELS)
+
+
+def label_horizon(label: str) -> int:
+    """Rows between the decision row and the end of the label's look-ahead (K_WINDOW for DB labels)."""
+    return HORIZON_LABELS[label][1] if label in HORIZON_LABELS else K_WINDOW
+
 # sequences and splits
 SEQ_LEN = 100
 TRAIN_FRAC = 0.70
 VAL_FRAC = 0.15            # test = the rest
 # Purge: a training/validation sequence is kept only if its label's future
-#        window (K_WINDOW rows) ends before the next block starts.
+#        window ends before the next block starts. The longest label looks at rows up
+#        to t + 1 + max(HORIZONS), so PURGE_ROWS = max(HORIZONS) + 1 covers every label.
 # Embargo: a validation/test sequence is kept only if its whole input window
 #        (SEQ_LEN rows) starts at or after the block's first row.
 
-FEATURE_COLUMNS = [
-    "mid_return",
-    "spread",
-    "order_imbalance",
-    "microprice",
-    "depth_imbalance",
-    "relative_spread",
-]
+PURGE_ROWS = max(HORIZONS) + 1
+
+# Feature sets: names of the columns fed to the model. export_sequences.py always
+# writes all of FEATURE_COLUMNS (the stored arrays have NUM_FEATURES columns);
+# train / evaluate / backtest pick a subset with --feature-set.
+#   core3 drops the near-duplicates:
+#     spread, relative_spread : spread is exactly 1 tick ($0.01) in 99.9% of rows, so
+#                               relative_spread ~ 0.01 / price (a price-level proxy);
+#                               the two columns hold identical values
+#     microprice              : microprice deviation = relative_spread / 2 * order_imbalance,
+#                               i.e. a scaled copy of order_imbalance
+FEATURE_SETS = {
+    "all6": [
+        "mid_return",
+        "spread",
+        "order_imbalance",
+        "microprice",
+        "depth_imbalance",
+        "relative_spread",
+    ],
+    "core3": ["mid_return", "order_imbalance", "depth_imbalance"],
+}
+DEFAULT_FEATURE_SET = "all6"
+
+FEATURE_COLUMNS = FEATURE_SETS["all6"]
 NUM_FEATURES = len(FEATURE_COLUMNS)
+
+# Model size presets (passed to LOBTransformer); --model-size picks one.
+MODEL_SIZES = {
+    "base": {"cnn_channels": 32, "ff_dim": 64, "num_layers": 2, "dropout": 0.3},
+    "small": {"cnn_channels": 16, "ff_dim": 32, "num_layers": 1, "dropout": 0.5},
+}
+DEFAULT_MODEL_SIZE = "base"
+SEQ_LEN_CHOICES = (100, 50)            # --seq-len: use only the last seq_len rows of each stored window
+DEFAULT_TRAIN_STRIDE = 1               # --train-stride: keep every N-th TRAIN sequence only
 
 # paths
 DATA_DIR = "data"
@@ -86,6 +147,7 @@ TRAIN_BATCH_SIZE = 128
 NUM_EPOCHS = 15
 LEARNING_RATE = 3e-4
 WEIGHT_DECAY = 1e-3
+EARLY_STOP_PATIENCE = 4   # stop when val loss has not improved for this many epochs
 
 # backtest
 FEE_RATE = 0.001                       # 0.1% per side, Binance spot retail taker
@@ -99,3 +161,14 @@ FEE_TIERS_BP = {                       # per side, for the net-results table
 CONFIDENCE_GRID = (0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9)
 MIN_TRADES_FOR_SELECTION = 200         # threshold chosen on validation needs at least this many trades
 HOLD_PERIODS = (K_WINDOW, 100, 400)    # rows; the first one matches the label horizon
+
+
+def hold_periods(label: str) -> tuple:
+    """Backtest hold(s) in rows: the label's horizon for the new labels, HOLD_PERIODS for the old ones."""
+    return (HORIZON_LABELS[label][1],) if label in HORIZON_LABELS else tuple(HOLD_PERIODS)
+
+
+# Fill model: "mid" fills both legs at the mid price; "touch" crosses the spread
+# (long buys at the ask and sells at the bid, short the reverse).
+FILL_MODES = ("mid", "touch")
+DEFAULT_FILL = "touch"
