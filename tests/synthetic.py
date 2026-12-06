@@ -13,7 +13,7 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import export_sequences as E
-from config import FEATURE_COLUMNS, K_WINDOW, LABEL_MODES
+from config import DB_FEATURE_COLUMNS, K_WINDOW, LABEL_MODES, OFI_LEVELS
 
 
 def make_fetch_matrix(n: int = 24_000, breaks=None, seed: int = 0) -> np.ndarray:
@@ -43,7 +43,7 @@ def make_fetch_matrix(n: int = 24_000, breaks=None, seed: int = 0) -> np.ndarray
         "microprice": spread / mid / 2 * np.tanh(signal), "depth_imbalance": np.tanh(0.5 * signal + rng.normal(size=n)),
         "relative_spread": spread / mid,
     }
-    F = np.column_stack([feats[c] for c in FEATURE_COLUMNS])
+    F = np.column_stack([feats[c] for c in DB_FEATURE_COLUMNS])
 
     # DB-style labels: smoothed (past/future average of K_WINDOW rows) and from_mid
     K = K_WINDOW
@@ -70,8 +70,16 @@ def make_fetch_matrix(n: int = 24_000, breaks=None, seed: int = 0) -> np.ndarray
     label_cols = np.column_stack([lab[m] for m in LABEL_MODES])
 
     received = 1.7e9 + t * 0.1 + seg * 60.0
+
+    # raw book levels 1..OFI_LEVELS (BOOK_COLUMNS order: bid price, bid vol, ask price, ask vol, grouped)
+    L = OFI_LEVELS
+    ticks = np.arange(L)
+    bid_p = bid[:, None] - 0.01 * ticks
+    ask_p = ask[:, None] + 0.01 * ticks
+    bid_q = rng.exponential(1.0, size=(n, L)) + 0.01
+    ask_q = rng.exponential(1.0, size=(n, L)) + 0.01
     return np.column_stack([np.arange(n, dtype=np.float64), mid, F, label_cols, seg.astype(np.float64),
-                            past_avg, received, bid, ask])
+                            past_avg, received, bid, ask, bid_p, bid_q, ask_p, ask_q])
 
 
 def build(out_dir: str, n: int = 24_000, seed: int = 0) -> dict:

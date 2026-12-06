@@ -124,7 +124,29 @@ FEATURE_SETS = {
 }
 DEFAULT_FEATURE_SET = "all6"
 
-FEATURE_COLUMNS = FEATURE_SETS["all6"]
+# Columns export_sequences.fetch_rows reads from lob_features (the original 6, in this order).
+DB_FEATURE_COLUMNS = list(FEATURE_SETS["all6"])
+
+# Order-flow imbalance (OFI) features, computed in numpy by export_sequences.py from the raw
+# lob_snapshots bid/ask prices and volumes of levels 1..OFI_LEVELS (no SQL table changes).
+# Per level i and row t (Pb/Qb = bid price/volume, Pa/Qa = ask price/volume):
+#   e_i(t) = Qb_i(t)*[Pb_i(t) >= Pb_i(t-1)] - Qb_i(t-1)*[Pb_i(t) <= Pb_i(t-1)]
+#          - Qa_i(t)*[Pa_i(t) <= Pa_i(t-1)] + Qa_i(t-1)*[Pa_i(t) >= Pa_i(t-1)]
+# Features are divided by the depth at t-1 so they are scale free, then clipped to [-OFI_CLIP, OFI_CLIP]:
+#   ofi_l1       = e_1(t) / (Qb_1(t-1) + Qa_1(t-1))
+#   ofi_l2_5     = sum_{i=2..5} e_i(t) / sum_{i=2..5} (Qb_i(t-1) + Qa_i(t-1))
+#   ofi_l1_sum10 = sum of ofi_l1 over rows t-9 .. t inside the same segment (partial sum near a segment start)
+# The first row of a segment gets NaN (like mid_return). A zero denominator gives 0 (counted in the manifest).
+# References: Cont, Kukanov & Stoikov (2014), "The Price Impact of Order Book Events";
+#             Xu, Gould & Howison (2019), "Multi-Level Order-Flow Imbalance in a Limit Order Book".
+OFI_LEVELS = 5
+OFI_CLIP = 10.0
+OFI_SUM_WINDOW = 10
+OFI_FEATURE_COLUMNS = ["ofi_l1", "ofi_l2_5", "ofi_l1_sum10"]
+FEATURE_SETS["core3_ofi"] = FEATURE_SETS["core3"] + OFI_FEATURE_COLUMNS
+
+# Stored arrays hold DB_FEATURE_COLUMNS followed by OFI_FEATURE_COLUMNS.
+FEATURE_COLUMNS = DB_FEATURE_COLUMNS + OFI_FEATURE_COLUMNS
 NUM_FEATURES = len(FEATURE_COLUMNS)
 
 # Model size presets (passed to LOBTransformer); --model-size picks one.

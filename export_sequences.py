@@ -18,6 +18,10 @@ c2 = int(N * (TRAIN_FRAC + VAL_FRAC)).
     test : s >= c2                     (embargo after c2)
 PURGE_ROWS = max(HORIZONS) + 1 (config), so even the longest label's window stays in its block.
 
+Features: DB_FEATURE_COLUMNS come from lob_features; OFI_FEATURE_COLUMNS (order-flow imbalance,
+see config.py) are computed here in numpy from the raw book levels 1..OFI_LEVELS of lob_snapshots.
+X holds all of FEATURE_COLUMNS = DB features + OFI features.
+
 Output files (in DATA_DIR):
     rows.npz               snapshot_id, mid_price, past_avg_mid (NaN if NULL),
                            segment_id (-1 if NULL), bid_price_1, ask_price_1
@@ -44,6 +48,7 @@ from config import (
     DB_CONFIG, SYMBOL, SEQ_LEN, K_WINDOW, LABEL_THRESHOLD, GAP_UPDATE_IDS,
     LABEL_MODES, TRAIN_FRAC, VAL_FRAC, FEATURE_COLUMNS, NUM_FEATURES, DATA_DIR,
     HORIZONS, HORIZON_LABELS, ALL_LABELS, COST_FEE_BP_PER_SIDE, PURGE_ROWS,
+    DB_FEATURE_COLUMNS, OFI_FEATURE_COLUMNS, OFI_LEVELS, OFI_CLIP, OFI_SUM_WINDOW,
 )
 
 SPLITS = ("train", "val", "test")
@@ -217,6 +222,79 @@ def horizon_labels(mid, bid, ask, segment_id) -> dict:
     return out
 
 
+def ofi_level(bid_p, bid_q, ask_p, ask_q) -> np.ndarray:
+    """
+    Order-flow event e(t) of one book level (Cont, Kukanov & Stoikov 2014), float64 [N] from the
+    best-quote price / volume series of that level. Row 0 is NaN (no previous row); the caller
+    masks segment starts.
+        e(t) =  Qb(t)*[Pb(t) >= Pb(t-1)] - Qb(t-1)*[Pb(t) <= Pb(t-1)]
+              - Qa(t)*[Pa(t) <= Pa(t-1)] + Qa(t-1)*[Pa(t) >= Pa(t-1)]
+    """
+    bp, bq, ap, aq = (np.asarray(a, dtype=np.float64) for a in (bid_p, bid_q, ask_p, ask_q))
+    e = np.full(len(bp), np.nan)
+    if len(bp) < 2:
+        return e
+    bp0, bp1, bq0, bq1 = bp[:-1], bp[1:], bq[:-1], bq[1:]
+    ap0, ap1, aq0, aq1 = ap[:-1], ap[1:], aq[:-1], aq[1:]
+    e[1:] = (bq1 * (bp1 >= bp0) - bq0 * (bp1 <= bp0)
+             - aq1 * (ap1 <= ap0) + aq0 * (ap1 >= ap0))
+    return e
+
+
+def segment_start_mask(segment_id) -> np.ndarray:
+    """bool [N]: True for the first row of every run of equal segment_id (and row 0)."""
+    seg = np.asarray(segment_id)
+    first = np.ones(len(seg), dtype=bool)
+    first[1:] = seg[1:] != seg[:-1]
+    return first
+
+
+def ofi_features(bid_p, bid_q, ask_p, ask_q, segment_id, clip: float = OFI_CLIP,
+                 sum_window: int = OFI_SUM_WINDOW):
+    """
+    OFI features from the book levels 1..L, each argument float64 [N, L] (level 1 first).
+        ofi_l1       = e_1(t) / (Qb_1(t-1) + Qa_1(t-1))
+        ofi_l2_5     = sum_{i>=2} e_i(t) / sum_{i>=2} (Qb_i(t-1) + Qa_i(t-1))
+        ofi_l1_sum10 = sum of ofi_l1 over rows t-sum_window+1 .. t inside the segment of t
+                       (partial sum near a segment start, never reads another segment)
+    A zero denominator gives 0 for that row (counted). The first row of each segment is NaN in all
+    three columns. Everything is clipped to [-clip, clip] (the sum is clipped after summing the
+    clipped ofi_l1 values).
+    Returns (features [N, 3] float64 in OFI_FEATURE_COLUMNS order, info dict) where info holds the
+    unclipped values ("raw", [N, 3]; ofi_l1_sum10 raw = sum of the clipped ofi_l1) and
+    "zero_denominator" {column: count}.
+    """
+    bp, bq, ap, aq = (np.asarray(a, dtype=np.float64) for a in (bid_p, bid_q, ask_p, ask_q))
+    n, n_lev = bp.shape
+    start = segment_start_mask(segment_id)
+
+    e = np.column_stack([ofi_level(bp[:, i], bq[:, i], ap[:, i], aq[:, i]) for i in range(n_lev)])
+    depth_prev = np.full((n, n_lev), np.nan)
+    depth_prev[1:] = bq[:-1] + aq[:-1]
+
+    def ratio(num, den):
+        zero = (den == 0) & ~start
+        with np.errstate(invalid="ignore", divide="ignore"):
+            out = np.where(zero, 0.0, num / den)
+        out[start] = np.nan
+        return out, int(zero.sum())
+
+    l1, z1 = ratio(e[:, 0], depth_prev[:, 0])
+    l25, z25 = ratio(e[:, 1:].sum(axis=1), depth_prev[:, 1:].sum(axis=1))
+
+    # rolling sum of the clipped ofi_l1 over the last sum_window rows of the same segment
+    l1c = np.clip(l1, -clip, clip)
+    cs = np.concatenate([[0.0], np.cumsum(np.nan_to_num(l1c, nan=0.0))])
+    t = np.arange(n, dtype=np.int64)
+    seg_first = np.maximum.accumulate(np.where(start, t, 0))     # first row of the segment of t
+    lo = np.maximum(t - sum_window + 1, seg_first)
+    sum10 = cs[t + 1] - cs[lo]
+    sum10[start] = np.nan
+
+    raw = np.column_stack([l1, l25, sum10])
+    return np.clip(raw, -clip, clip), {"raw": raw, "zero_denominator": {"ofi_l1": z1, "ofi_l2_5": z25}}
+
+
 STD_FLOOR = 1e-12
 
 
@@ -276,8 +354,16 @@ def build_sequences(features: np.ndarray, end_rows: np.ndarray, seq_len: int = S
 
 # DB
 
+# Raw book columns appended at the END of every fetch_rows() row (4 * OFI_LEVELS columns, grouped):
+# bid_price_1..L, bid_vol_1..L, ask_price_1..L, ask_vol_1..L
+BOOK_COLUMNS = [f"{side}_{kind}_{i}" for side, kind in (("bid", "price"), ("bid", "vol"),
+                                                       ("ask", "price"), ("ask", "vol"))
+                for i in range(1, OFI_LEVELS + 1)]
+
+
 def fetch_rows():
-    cols = ", ".join(f"f.{c}::float8" for c in FEATURE_COLUMNS)
+    cols = ", ".join(f"f.{c}::float8" for c in DB_FEATURE_COLUMNS)
+    book_cols = ", ".join(f"s.{c}::float8" for c in BOOK_COLUMNS)
     label_cols = ", ".join(f"l.{c}::float8" for c in LABEL_MODES.values())
     sql = f"""
         SELECT
@@ -289,7 +375,8 @@ def fetch_rows():
             l.past_avg_mid::float8,
             EXTRACT(EPOCH FROM s.received_at)::float8,
             s.bid_price_1::float8,
-            s.ask_price_1::float8
+            s.ask_price_1::float8,
+            {book_cols}
         FROM lob_features f
         LEFT JOIN lob_labels l
                ON l.snapshot_id = f.snapshot_id
@@ -314,25 +401,35 @@ def iso(ts: float) -> str:
 
 def build_and_save(data: np.ndarray, data_dir: str = DATA_DIR, verbose: bool = True) -> dict:
     """
-    data: the float64 matrix returned by fetch_rows() (columns: snapshot_id, mid, FEATURE_COLUMNS,
-    LABEL_MODES columns, segment_id, past_avg_mid, received_at epoch, bid_1, ask_1; NaN = NULL).
+    data: the float64 matrix returned by fetch_rows() (columns: snapshot_id, mid, DB_FEATURE_COLUMNS,
+    LABEL_MODES columns, segment_id, past_avg_mid, received_at epoch, bid_1, ask_1, then the
+    BOOK_COLUMNS (bid_price 1..L, bid_vol 1..L, ask_price 1..L, ask_vol 1..L); NaN = NULL).
+    The OFI features are computed here (ofi_features) and appended to the DB features, giving the
+    FEATURE_COLUMNS (NUM_FEATURES) of the stored arrays.
     Computes the horizon labels, splits, scaler and sequences, writes everything to data_dir and
     returns the manifest dict.
     """
     n = len(data)
     n_lab = len(LABEL_MODES)
+    n_db = len(DB_FEATURE_COLUMNS)
 
     snapshot_id = data[:, 0].astype(np.int64)
     mid_price = data[:, 1].astype(np.float64)
-    feats64 = data[:, 2:2 + NUM_FEATURES]
-    label_cols = data[:, 2 + NUM_FEATURES:2 + NUM_FEATURES + n_lab]
-    seg_raw = data[:, 2 + NUM_FEATURES + n_lab]
-    past_avg_mid = data[:, 3 + NUM_FEATURES + n_lab].astype(np.float64)
-    received = data[:, 4 + NUM_FEATURES + n_lab]
-    bid_price_1 = data[:, 5 + NUM_FEATURES + n_lab].astype(np.float64)
-    ask_price_1 = data[:, 6 + NUM_FEATURES + n_lab].astype(np.float64)
+    db_feats = data[:, 2:2 + n_db]
+    label_cols = data[:, 2 + n_db:2 + n_db + n_lab]
+    seg_raw = data[:, 2 + n_db + n_lab]
+    past_avg_mid = data[:, 3 + n_db + n_lab].astype(np.float64)
+    received = data[:, 4 + n_db + n_lab]
+    bid_price_1 = data[:, 5 + n_db + n_lab].astype(np.float64)
+    ask_price_1 = data[:, 6 + n_db + n_lab].astype(np.float64)
+    book = data[:, 7 + n_db + n_lab:7 + n_db + n_lab + len(BOOK_COLUMNS)]
+    L = OFI_LEVELS
 
     segment_id = np.where(np.isnan(seg_raw), -1, seg_raw).astype(np.int64)
+    ofi, ofi_info = ofi_features(book[:, 0:L], book[:, L:2 * L], book[:, 2 * L:3 * L], book[:, 3 * L:4 * L],
+                                 segment_id)
+    feats64 = np.column_stack([db_feats, ofi])                       # [N, NUM_FEATURES] = FEATURE_COLUMNS
+    assert feats64.shape[1] == NUM_FEATURES
     mid_return_isnull = np.isnan(feats64[:, FEATURE_COLUMNS.index("mid_return")])
     labels = {mode: label_cols[:, j] for j, mode in enumerate(LABEL_MODES)}
     labels.update(horizon_labels(mid_price, bid_price_1, ask_price_1, segment_id))
@@ -357,6 +454,22 @@ def build_and_save(data: np.ndarray, data_dir: str = DATA_DIR, verbose: bool = T
     # standardise with statistics from the rows inside training windows only
     scaler = fit_scaler(feats64, splits["train"], SEQ_LEN)
     features = apply_scaler(feats64, scaler["mean"], scaler["std"])   # float32 [N, F]
+
+    # OFI diagnostics over the rows covered by training windows (same rows the scaler uses)
+    train_rows = train_window_rows(splits["train"], SEQ_LEN, n)
+    ofi_stats = {"columns": list(OFI_FEATURE_COLUMNS), "levels": OFI_LEVELS, "clip": OFI_CLIP,
+                 "sum_window": OFI_SUM_WINDOW,
+                 "zero_denominator_rows": ofi_info["zero_denominator"],
+                 "n_train_rows": int(train_rows.sum()), "train_rows": {}}
+    for j, name in enumerate(OFI_FEATURE_COLUMNS):
+        raw = ofi_info["raw"][train_rows, j]
+        raw = raw[np.isfinite(raw)]
+        ofi_stats["train_rows"][name] = {
+            "min": float(raw.min()), "max": float(raw.max()),
+            "p0.1": float(np.percentile(raw, 0.1)), "p99.9": float(np.percentile(raw, 99.9)),
+            "share_clipped": float((np.abs(raw) > OFI_CLIP).mean()),
+            "share_zero": float((raw == 0).mean()),
+        }
 
     os.makedirs(data_dir, exist_ok=True)
     scaler_path = os.path.join(data_dir, "scaler.json")
@@ -442,6 +555,7 @@ def build_and_save(data: np.ndarray, data_dir: str = DATA_DIR, verbose: bool = T
             "mean_by_split_at_entry_row": {nm: manifest_splits[nm]["class_balance"]["cost_h50"]["mean_spread_bp"]
                                            for nm in SPLITS},
         },
+        "ofi": ofi_stats,
         "scaler": {
             "file": "scaler.json",
             "sha256": scaler_sha256,
@@ -459,7 +573,7 @@ def build_and_save(data: np.ndarray, data_dir: str = DATA_DIR, verbose: bool = T
             "HORIZONS": list(HORIZONS), "COST_FEE_BP_PER_SIDE": COST_FEE_BP_PER_SIDE,
             "PURGE_ROWS": PURGE_ROWS, "ALL_LABELS": list(ALL_LABELS),
             "TRAIN_FRAC": TRAIN_FRAC, "VAL_FRAC": VAL_FRAC,
-            "FEATURE_COLUMNS": FEATURE_COLUMNS,
+            "FEATURE_COLUMNS": FEATURE_COLUMNS, "OFI_LEVELS": OFI_LEVELS, "OFI_CLIP": OFI_CLIP,
         },
     }
     with open(os.path.join(data_dir, "manifest.json"), "w") as f:

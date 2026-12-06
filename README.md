@@ -10,7 +10,7 @@ The model finds a real but very small signal. On the held-out test set its confi
 
 An earlier version of this README reported an 82% gross win rate and +2.1 bp per trade. Those numbers were wrong. A review of the code found three ways future information reached the model or the backtest, and fixing them took the edge down to the figure above. The sections below show each fix and what it changed.
 
-**Limitations.** All results come from one recording session: about 16 active hours on 21–22 May 2026. The test set is the last 2.45 hours of it. I haven't checked whether the edge holds on other days or in other market conditions. The round-3 sweep compared 24 configurations (20 trained, 4 skipped because one class was under 2% of training labels) on the validation set only, before a single test run.
+**Limitations.** All results come from one recording session: about 16 active hours on 21–22 May 2026. The test set is the last 2.45 hours of it. I haven't checked whether the edge holds on other days or in other market conditions. The round-3 sweep compared 24 configurations (20 trained, 4 skipped because one class was under 2% of training labels) on the validation set only, before a single test run. A later comparison with order-flow features also used validation only.
 
 ## What changed and what it did to the result
 
@@ -69,6 +69,7 @@ The model beats every baseline on balanced accuracy and macro-F1, but only narro
 - **Cost-aware labels** ("UP only if buying at the ask and selling at the bid later beats the 2 bp maker round trip"). The model was rarely confident enough to trade them: most variants made under 50 validation trades.
 - **Smaller model, fewer windows.** Training on every 10th window, or with a model half the size, gave about the same results. The heavily overlapping windows carry little extra information, and every run is at its best after 1–2 epochs.
 - **Bid/ask fills.** The spread is one tick ($0.01, about 0.0015 bp) in 99.9% of rows, so crossing it costs almost nothing. The fee is the barrier, not the spread.
+- **Order-flow imbalance (OFI).** Added the change in best-quote volume between updates (Cont, Kukanov & Stoikov 2014), at level 1, levels 2–5, and summed over the last second. On validation it lowered macro-F1 on both the 5 s label (0.49 to 0.48) and the 30 s label (0.43 to 0.40), and the 30 s edge fell from +1.16 to +0.74 bp per trade. Logistic regression gained almost nothing from it either. Because it lost on validation, it was never run on test. Most likely the imbalance snapshots already carry this information at a 100 ms update rate. The features stay available as `--feature-set core3_ofi`.
 
 ## Data
 
@@ -123,7 +124,7 @@ uv run python export_sequences.py
 uv run python sweep.py --feature-set core3                                   # validation only
 uv run python final.py --config from_mid_h300_core3_base_s1_L100 --seeds 0 1 2  # test, once
 
-uv run pytest                        # 64 tests
+uv run pytest                        # 80 tests
 ```
 
 ## Tech stack

@@ -174,11 +174,11 @@ def test_stride_and_seq_len_slicing_shapes(xy_dir):
     idx = [FEATURE_COLUMNS.index(c) for c in FEATURE_SETS["core3"]]
     assert np.array_equal(out, X[::10, -50:, :][..., idx])
     assert T.load_inputs(d, "val", feature_set="all6", seq_len=100).shape == (25, 100, 6)
-    assert T.load_inputs(d, "val", seq_len=50).shape == (25, 50, 6)
+    assert T.load_inputs(d, "val", seq_len=50).shape == (25, 50, len(FEATURE_COLUMNS))   # no feature set: all stored columns
     ds = T.LOBDataset("train", "cost_h300", d, "all6", seq_len=50, stride=10)
     assert len(ds) == len(ds.y) == 3
     x, y = ds[1]
-    assert tuple(x.shape) == (50, 6) and np.array_equal(x.numpy(), X[10, -50:, :])
+    assert tuple(x.shape) == (50, 6) and np.array_equal(x.numpy(), X[10, -50:, :6])
     with pytest.raises(ValueError):
         T.LOBDataset("val", "cost_h300", d, "all6", stride=2)
     with pytest.raises(ValueError):

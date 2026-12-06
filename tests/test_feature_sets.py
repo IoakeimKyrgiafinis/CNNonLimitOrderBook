@@ -30,7 +30,7 @@ def test_core3_dataset_returns_three_features_in_order(data_dir):
 def test_all6_dataset_is_unchanged(data_dir):
     d, X = data_dir
     ds = T.LOBDataset("train", "smoothed", d, "all6")
-    assert np.array_equal(ds[3][0].numpy(), X[3])
+    assert np.array_equal(ds[3][0].numpy(), X[3][:, :6])   # all6 = the first 6 stored columns
 
 
 def test_load_inputs_feature_set_and_default(data_dir):
@@ -49,3 +49,22 @@ def test_unknown_feature_set_rejected(data_dir):
     d, _ = data_dir
     with pytest.raises(ValueError):
         T.load_inputs(d, "train", feature_set="nope")
+
+
+def test_core3_ofi_slices_six_columns_in_order(data_dir):
+    d, X = data_dir
+    names = ["mid_return", "order_imbalance", "depth_imbalance", "ofi_l1", "ofi_l2_5", "ofi_l1_sum10"]
+    assert FEATURE_SETS["core3_ofi"] == names
+    assert T.num_features("core3_ofi") == 6
+    cols = [FEATURE_COLUMNS.index(c) for c in names]
+    assert cols == T.feature_indices("core3_ofi")
+    ds = T.LOBDataset("train", "smoothed", d, "core3_ofi")
+    x, _ = ds[4]
+    assert tuple(x.shape) == (12, 6)
+    assert np.array_equal(x.numpy(), X[4][:, cols])
+
+
+def test_core3_and_all6_indices_unchanged():
+    assert T.feature_indices("all6") == [0, 1, 2, 3, 4, 5]
+    assert T.feature_indices("core3") == [0, 2, 4]
+    assert FEATURE_COLUMNS[:6] == FEATURE_SETS["all6"] and FEATURE_COLUMNS[6:] == ["ofi_l1", "ofi_l2_5", "ofi_l1_sum10"]
