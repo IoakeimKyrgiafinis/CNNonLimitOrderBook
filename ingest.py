@@ -101,17 +101,17 @@ def finish_run():
     #update lob_runs with final row count and end time
     try:
         c= ensure_connection()
-        with c.cursor as cur:
+        with c.cursor() as cur:
             cur.execute("""
                 UPDATE lob_runs
-                SET ended at = NOW(), rows_collected = %s
+                SET ended_at = NOW(), rows_collected = %s
                 WHERE run_id = %s
                     
             """, (rows_total, run_id))
         c.commit()
         print(f'[{ts()}] Run finished | rows={rows_total}')
     except Exception as e:
-        print(f'[{ts()}] Could not update lob_runs')
+        print(f'[{ts()}] Could not update lob_runs: {e!r}')
 
 #parsing
 
@@ -264,4 +264,4 @@ if __name__ == "__main__":
     ensure_connection()
     start_run()
     run_with_reconnect()    
-  
+  

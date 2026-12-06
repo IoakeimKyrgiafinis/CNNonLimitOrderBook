@@ -58,7 +58,7 @@ Backtest                        (realistic fees, gross vs net, signal-reversal e
 | 10. Evaluation | evaluate.py | Confusion matrix and per-class precision/recall/F1 |
 | 11. Backtest | backtest.py | Confidence-thresholded policy with signal-reversal exit, realistic Binance fees, gross vs net comparison |
 
-+ The initial model included mid_price as a feature. This caused the model to memorise price regiumes and it predicted UP 81% of the time on the test set (which was collected during a different market regime) despite 79.6% validation accuracy. By replacing mid_price with mid_return generalization was fixed and gross trading edge was tripled.
++ The initial model included mid_price as a feature. This caused the model to memorise price regimes and it predicted UP 81% of the time on the test set (which was collected during a different market regime) despite 79.6% validation accuracy. By replacing mid_price with mid_return generalization was fixed and gross trading edge was tripled.
 
 + Time-based train/val/test split. Random splitting would leak near duplicate overlapping sequences. Splitting strictly by time helps us avoid this.
 

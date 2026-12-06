@@ -100,7 +100,7 @@ def main():
     
     conn.close()
 
-    print('Done. Schmema is ready')
+    print('Done. Schema is ready')
     print(f'\nTable: lob_snapshots ({DEPTH_LEVELS*4} price/vol columns +metadata)')
     print( "Table: lob_runs (One row per ingestion session)")
     print('Index: (symbol, exchange) -primary query pattern')
@@ -108,4 +108,4 @@ def main():
     print('Index: (received_at DESC) -latest snapshot lookups')
 
 if __name__ == "__main__":
-    main()
+    main()
