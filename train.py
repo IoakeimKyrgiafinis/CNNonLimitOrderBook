@@ -4,12 +4,20 @@ Trains LOBTransformer on the exported sequences.
 Only the train and val splits are ever loaded here; the test split is
 read by evaluate.py and backtest.py.
 
-    python train.py --label-mode smoothed --seed 0
+    python train.py --label-mode smoothed --feature-set core3 --seed 0
+
+The stored sequences are already standardised with train-only statistics
+(data/scaler.json, written by export_sequences.py); --feature-set picks a subset
+of the stored feature columns (config.FEATURE_SETS).
+
+Training stops early when the val loss has not improved for EARLY_STOP_PATIENCE
+epochs; the checkpoint is always the best-val-loss epoch.
 
 Writes
-    MODELS_DIR/{mode}_seed{seed}.pt          best-val-loss checkpoint (state_dict)
-    RUNS_DIR/train_{mode}_seed{seed}.json    run log (config, args, git state,
-                                             data manifest, class counts, per-epoch history)
+    MODELS_DIR/{mode}_{fset}_seed{seed}.pt          best-val-loss checkpoint (state_dict)
+    RUNS_DIR/train_{mode}_{fset}_seed{seed}.json    run log (config, args, git state, feature set,
+                                                    scaler, data manifest, class counts, per-epoch
+                                                    history, stopped_epoch)
 """
 
 import argparse
@@ -29,6 +37,7 @@ import config
 from config import (
     DATA_DIR, MODELS_DIR, RUNS_DIR, SEEDS, TRAIN_BATCH_SIZE, NUM_EPOCHS,
     LEARNING_RATE, WEIGHT_DECAY, LABEL_MODES, DEFAULT_LABEL_MODE,
+    FEATURE_COLUMNS, FEATURE_SETS, DEFAULT_FEATURE_SET, EARLY_STOP_PATIENCE,
 )
 from model import LOBTransformer
 
@@ -41,16 +50,38 @@ NUM_CLASSES = 3
 
 # Paths, labels, data
 
-def checkpoint_path(models_dir: str, label_mode: str, seed: int) -> str:
-    return os.path.join(models_dir, f"{label_mode}_seed{seed}.pt")
+def feature_indices(feature_set: str) -> list:
+    """Column indices of FEATURE_SETS[feature_set] inside the stored arrays (FEATURE_COLUMNS order)."""
+    if feature_set not in FEATURE_SETS:
+        raise ValueError(f"feature_set must be one of {list(FEATURE_SETS)}, got {feature_set!r}")
+    return [FEATURE_COLUMNS.index(c) for c in FEATURE_SETS[feature_set]]
+
+
+def num_features(feature_set: str) -> int:
+    return len(FEATURE_SETS[feature_set])
+
+
+def checkpoint_path(models_dir: str, label_mode: str, feature_set: str, seed: int) -> str:
+    return os.path.join(models_dir, f"{label_mode}_{feature_set}_seed{seed}.pt")
 
 
 def load_labels(data_dir: str, split: str, label_mode: str) -> np.ndarray:
     return np.load(os.path.join(data_dir, f"y_{split}_{label_mode}.npy"))
 
 
-def load_inputs(data_dir: str, split: str, mmap: bool = False) -> np.ndarray:
-    return np.load(os.path.join(data_dir, f"X_{split}.npy"), mmap_mode="r" if mmap else None)
+def load_inputs(data_dir: str, split: str, mmap: bool = False,
+                feature_set: str = None) -> np.ndarray:
+    """
+    X_{split}.npy [n, SEQ_LEN, NUM_FEATURES]. With feature_set, only those feature columns
+    (X[..., idx], in FEATURE_SETS order; a copy unless the set is all stored columns in order).
+    """
+    X = np.load(os.path.join(data_dir, f"X_{split}.npy"), mmap_mode="r" if mmap else None)
+    if feature_set is None:
+        return X
+    idx = feature_indices(feature_set)
+    if idx == list(range(X.shape[-1])):
+        return X
+    return X[..., idx]
 
 
 def load_end_rows(data_dir: str, split: str) -> np.ndarray:
@@ -58,17 +89,18 @@ def load_end_rows(data_dir: str, split: str) -> np.ndarray:
 
 
 def load_rows(data_dir: str) -> dict:
-    """rows.npz as a dict of arrays: snapshot_id, mid_price, past_avg_mid, segment_id."""
+    """rows.npz as a dict of arrays: snapshot_id, mid_price, past_avg_mid, segment_id, bid_price_1, ask_price_1."""
     with np.load(os.path.join(data_dir, "rows.npz")) as z:
         return {k: z[k] for k in z.files}
 
 
 class LOBDataset(Dataset):
-    def __init__(self, split: str, label_mode: str = DEFAULT_LABEL_MODE, data_dir: str = DATA_DIR):
+    def __init__(self, split: str, label_mode: str = DEFAULT_LABEL_MODE, data_dir: str = DATA_DIR,
+                 feature_set: str = DEFAULT_FEATURE_SET):
         if label_mode not in LABEL_MODES:
             raise ValueError(f"label_mode must be one of {list(LABEL_MODES)}, got {label_mode!r}")
 
-        self.X = load_inputs(data_dir, split)
+        self.X = load_inputs(data_dir, split, feature_set=feature_set)
         self.y = load_labels(data_dir, split, label_mode)
 
         assert len(self.X) == len(self.y)
@@ -84,8 +116,8 @@ class LOBDataset(Dataset):
 
 # Inference (used by evaluate.py and backtest.py)
 
-def load_model(path: str, device=DEVICE) -> LOBTransformer:
-    model = LOBTransformer().to(device)
+def load_model(path: str, device=DEVICE, n_features: int = len(FEATURE_COLUMNS)) -> LOBTransformer:
+    model = LOBTransformer(num_features=n_features).to(device)
     model.load_state_dict(torch.load(path, map_location=device))
     model.eval()
     return model
@@ -155,13 +187,24 @@ def manifest_info(data_dir: str) -> dict:
     return {"path": path, "sha256": sha256_file(path), "contents": contents}
 
 
+def scaler_info(data_dir: str) -> dict:
+    """Contents and sha256 of data_dir/scaler.json (None fields if the file is missing)."""
+    path = os.path.join(data_dir, "scaler.json")
+    if not os.path.exists(path):
+        return {"path": path, "sha256": None, "contents": None}
+    with open(path, "r", encoding="utf-8") as f:
+        contents = json.load(f)
+    return {"path": path, "sha256": sha256_file(path), "contents": contents}
+
+
 def config_snapshot() -> dict:
     keys = [
         "SEQ_LEN", "K_WINDOW", "LABEL_THRESHOLD", "LABEL_MODES", "DEFAULT_LABEL_MODE",
         "NUM_FEATURES", "FEATURE_COLUMNS", "TRAIN_FRAC", "VAL_FRAC", "SEEDS",
         "TRAIN_BATCH_SIZE", "NUM_EPOCHS", "LEARNING_RATE", "WEIGHT_DECAY",
         "FEE_RATE", "FEE_TIERS_BP", "CONFIDENCE_GRID", "MIN_TRADES_FOR_SELECTION",
-        "HOLD_PERIODS",
+        "HOLD_PERIODS", "FEATURE_SETS", "DEFAULT_FEATURE_SET", "EARLY_STOP_PATIENCE",
+        "FILL_MODES", "DEFAULT_FILL",
     ]
     return {k: getattr(config, k) for k in keys}
 
@@ -239,6 +282,7 @@ def run_epoch(model, loader, criterion, optimizer=None):
 def parse_args(argv=None):
     p = argparse.ArgumentParser(description="Train LOBTransformer (train/val splits only).")
     p.add_argument("--label-mode", choices=list(LABEL_MODES), default=DEFAULT_LABEL_MODE)
+    p.add_argument("--feature-set", choices=list(FEATURE_SETS), default=DEFAULT_FEATURE_SET)
     p.add_argument("--seed", type=int, default=SEEDS[0])
     p.add_argument("--data-dir", default=DATA_DIR)
     p.add_argument("--epochs", type=int, default=NUM_EPOCHS)
@@ -249,21 +293,21 @@ def parse_args(argv=None):
 
 def main(argv=None):
     args = parse_args(argv)
-    mode, seed = args.label_mode, args.seed
+    mode, seed, fset = args.label_mode, args.seed, args.feature_set
 
     set_seed(seed)
     gen = torch.Generator()
     gen.manual_seed(seed)
 
-    ckpt_path = checkpoint_path(args.models_dir, mode, seed)
-    log_path = os.path.join(args.runs_dir, f"train_{mode}_seed{seed}.json")
+    ckpt_path = checkpoint_path(args.models_dir, mode, fset, seed)
+    log_path = os.path.join(args.runs_dir, f"train_{mode}_{fset}_seed{seed}.json")
     os.makedirs(args.models_dir, exist_ok=True)
 
-    print(f"Device: {DEVICE} | label mode: {mode} | seed: {seed}")
+    print(f"Device: {DEVICE} | label mode: {mode} | feature set: {fset} {FEATURE_SETS[fset]} | seed: {seed}")
 
     print("\nLoading datasets (train, val)...")
-    train_ds = LOBDataset("train", mode, args.data_dir)
-    val_ds   = LOBDataset("val", mode, args.data_dir)
+    train_ds = LOBDataset("train", mode, args.data_dir, fset)
+    val_ds   = LOBDataset("val", mode, args.data_dir, fset)
 
     print(f"  train: {len(train_ds):,} sequences")
     print(f"  val:   {len(val_ds):,} sequences")
@@ -287,7 +331,7 @@ def main(argv=None):
     print(f"  weights (DOWN, FLAT, UP): {class_weights.tolist()}")
 
     print("\nBuilding model...")
-    model = LOBTransformer().to(DEVICE)
+    model = LOBTransformer(num_features=num_features(fset)).to(DEVICE)
     num_params = sum(p.numel() for p in model.parameters())
     print(f"  parameters: {num_params:,}")
 
@@ -300,6 +344,8 @@ def main(argv=None):
     log = {
         "script": "train.py",
         "label_mode": mode,
+        "feature_set": fset,
+        "feature_names": FEATURE_SETS[fset],
         "seed": seed,
         "args": vars(args),
         "config": config_snapshot(),
@@ -307,6 +353,7 @@ def main(argv=None):
         "device": str(DEVICE),
         "torch_version": torch.__version__,
         "manifest": manifest_info(args.data_dir),
+        "scaler": scaler_info(args.data_dir),
         "class_counts": class_counts,
         "class_weights": class_weights.tolist(),
         "num_params": num_params,
@@ -314,9 +361,13 @@ def main(argv=None):
         "epochs": [],
         "best_epoch": None,
         "best_val_loss": None,
+        "early_stop_patience": EARLY_STOP_PATIENCE,
+        "stopped_epoch": None,
+        "early_stopped": False,
     }
 
     best_val_loss = float("inf")
+    epochs_without_improvement = 0
 
     print(f"\nTraining for {args.epochs} epochs...\n")
     for epoch in range(1, args.epochs + 1):
@@ -337,10 +388,13 @@ def main(argv=None):
 
         improved = val_loss < best_val_loss
         if improved:
+            epochs_without_improvement = 0
             best_val_loss = val_loss
             torch.save(model.state_dict(), ckpt_path)
             log["best_epoch"] = epoch
             log["best_val_loss"] = best_val_loss
+        else:
+            epochs_without_improvement += 1
 
         log["epochs"].append({
             "epoch": epoch,
@@ -348,6 +402,9 @@ def main(argv=None):
             "val_loss": val_loss, "val_acc": val_acc,
             "lr": current_lr, "seconds": elapsed, "saved": improved,
         })
+        log["stopped_epoch"] = epoch          # last epoch actually run
+        stop = epochs_without_improvement >= EARLY_STOP_PATIENCE
+        log["early_stopped"] = stop
         write_json(log_path, log)
 
         flag = " <- saved (best so far)" if improved else ""
@@ -359,7 +416,12 @@ def main(argv=None):
             f"{elapsed:.1f}s{flag}"
         )
 
-    print(f"\nDone. Best model (epoch {log['best_epoch']}) saved to {ckpt_path} (val_loss={best_val_loss:.4f})")
+        if stop:
+            print(f"Early stopping: val loss has not improved for {EARLY_STOP_PATIENCE} epochs "
+                  f"(best epoch {log['best_epoch']}).")
+            break
+
+    print(f"\nDone (stopped at epoch {log['stopped_epoch']}). Best model (epoch {log['best_epoch']}) saved to {ckpt_path} (val_loss={best_val_loss:.4f})")
     print(f"Run log: {log_path}")
 
 

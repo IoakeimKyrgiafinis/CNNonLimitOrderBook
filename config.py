@@ -65,14 +65,29 @@ VAL_FRAC = 0.15            # test = the rest
 # Embargo: a validation/test sequence is kept only if its whole input window
 #        (SEQ_LEN rows) starts at or after the block's first row.
 
-FEATURE_COLUMNS = [
-    "mid_return",
-    "spread",
-    "order_imbalance",
-    "microprice",
-    "depth_imbalance",
-    "relative_spread",
-]
+# Feature sets: names of the columns fed to the model. export_sequences.py always
+# writes all of FEATURE_COLUMNS (the stored arrays have NUM_FEATURES columns);
+# train / evaluate / backtest pick a subset with --feature-set.
+#   core3 drops the near-duplicates:
+#     spread, relative_spread : spread is exactly 1 tick ($0.01) in 99.9% of rows, so
+#                               relative_spread ~ 0.01 / price (a price-level proxy);
+#                               the two columns hold identical values
+#     microprice              : microprice deviation = relative_spread / 2 * order_imbalance,
+#                               i.e. a scaled copy of order_imbalance
+FEATURE_SETS = {
+    "all6": [
+        "mid_return",
+        "spread",
+        "order_imbalance",
+        "microprice",
+        "depth_imbalance",
+        "relative_spread",
+    ],
+    "core3": ["mid_return", "order_imbalance", "depth_imbalance"],
+}
+DEFAULT_FEATURE_SET = "all6"
+
+FEATURE_COLUMNS = FEATURE_SETS["all6"]
 NUM_FEATURES = len(FEATURE_COLUMNS)
 
 # paths
@@ -86,6 +101,7 @@ TRAIN_BATCH_SIZE = 128
 NUM_EPOCHS = 15
 LEARNING_RATE = 3e-4
 WEIGHT_DECAY = 1e-3
+EARLY_STOP_PATIENCE = 4   # stop when val loss has not improved for this many epochs
 
 # backtest
 FEE_RATE = 0.001                       # 0.1% per side, Binance spot retail taker
@@ -99,3 +115,7 @@ FEE_TIERS_BP = {                       # per side, for the net-results table
 CONFIDENCE_GRID = (0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9)
 MIN_TRADES_FOR_SELECTION = 200         # threshold chosen on validation needs at least this many trades
 HOLD_PERIODS = (K_WINDOW, 100, 400)    # rows; the first one matches the label horizon
+# Fill model: "mid" fills both legs at the mid price; "touch" crosses the spread
+# (long buys at the ask and sells at the bid, short the reverse).
+FILL_MODES = ("mid", "touch")
+DEFAULT_FILL = "touch"

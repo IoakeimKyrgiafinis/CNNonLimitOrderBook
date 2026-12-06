@@ -1,7 +1,7 @@
 """
 Evaluates the saved checkpoints (one per seed) on a split, next to baselines.
 
-    python evaluate.py --label-mode smoothed --split test
+    python evaluate.py --label-mode smoothed --feature-set core3 --split test
 
 Per seed: accuracy, confusion matrix (rows = true), per-class precision/recall/F1,
 prediction distribution. Then mean +- std of accuracy across seeds, and three
@@ -9,10 +9,10 @@ baselines on the same split:
   (a) majority class of the TRAIN labels
   (b) no-model rule on the decision row: r = (mid - past_avg_mid) / past_avg_mid,
       UP if r > LABEL_THRESHOLD, DOWN if r < -LABEL_THRESHOLD, else FLAT
-  (c) multinomial logistic regression on the last row's features of each sequence,
-      fit on (a subsample of) train
+  (c) multinomial logistic regression on the last row's features of each sequence
+      (the same feature subset as the model), fit on (a subsample of) train
 
-Writes RUNS_DIR/eval_{mode}_{split}.json (or --out).
+Writes RUNS_DIR/eval_{mode}_{fset}_{split}.json (or --out).
 """
 
 import argparse
@@ -22,6 +22,7 @@ import numpy as np
 
 from config import (
     DATA_DIR, MODELS_DIR, RUNS_DIR, SEEDS, LABEL_MODES, DEFAULT_LABEL_MODE, LABEL_THRESHOLD,
+    FEATURE_SETS, DEFAULT_FEATURE_SET,
 )
 import train as T
 from train import CLASS_NAMES, NUM_CLASSES
@@ -95,7 +96,9 @@ def baseline_rule(mid: np.ndarray, past_avg: np.ndarray, end_row: np.ndarray) ->
     return preds
 
 
-def baseline_logreg(data_dir: str, label_mode: str, X_split: np.ndarray, y_train: np.ndarray) -> np.ndarray:
+def baseline_logreg(data_dir: str, label_mode: str, X_split: np.ndarray, y_train: np.ndarray,
+                    feature_set: str = DEFAULT_FEATURE_SET) -> np.ndarray:
+    """X_split must already be restricted to feature_set (as returned by T.load_inputs(..., feature_set=))."""
     from sklearn.linear_model import LogisticRegression
     from sklearn.preprocessing import StandardScaler
 
@@ -106,7 +109,8 @@ def baseline_logreg(data_dir: str, label_mode: str, X_split: np.ndarray, y_train
         idx = np.sort(rng.choice(n_train, size=LR_MAX_TRAIN, replace=False))
     else:
         idx = np.arange(n_train)
-    Xf = np.asarray(X_train[idx, -1, :], dtype=np.float64)
+    fidx = T.feature_indices(feature_set)
+    Xf = np.asarray(X_train[idx, -1, :], dtype=np.float64)[:, fidx]
     yf = y_train[idx]
 
     scaler = StandardScaler().fit(Xf)
@@ -120,22 +124,23 @@ def baseline_logreg(data_dir: str, label_mode: str, X_split: np.ndarray, y_train
 def parse_args(argv=None):
     p = argparse.ArgumentParser(description="Evaluate checkpoints on a split, with baselines.")
     p.add_argument("--label-mode", choices=list(LABEL_MODES), default=DEFAULT_LABEL_MODE)
+    p.add_argument("--feature-set", choices=list(FEATURE_SETS), default=DEFAULT_FEATURE_SET)
     p.add_argument("--split", choices=["train", "val", "test"], default="test")
     p.add_argument("--seeds", type=int, nargs="+", default=list(SEEDS))
     p.add_argument("--data-dir", default=DATA_DIR)
     p.add_argument("--models-dir", default=MODELS_DIR)
     p.add_argument("--runs-dir", default=RUNS_DIR)
-    p.add_argument("--out", default=None, help="JSON output path (default RUNS_DIR/eval_{mode}_{split}.json)")
+    p.add_argument("--out", default=None, help="JSON output path (default RUNS_DIR/eval_{mode}_{fset}_{split}.json)")
     return p.parse_args(argv)
 
 
 def main(argv=None):
     args = parse_args(argv)
-    mode, split = args.label_mode, args.split
-    out_path = args.out or os.path.join(args.runs_dir, f"eval_{mode}_{split}.json")
+    mode, split, fset = args.label_mode, args.split, args.feature_set
+    out_path = args.out or os.path.join(args.runs_dir, f"eval_{mode}_{fset}_{split}.json")
 
-    print(f"Device: {T.DEVICE} | label mode: {mode} | split: {split} | seeds: {args.seeds}")
-    X = T.load_inputs(args.data_dir, split)
+    print(f"Device: {T.DEVICE} | label mode: {mode} | feature set: {fset} | split: {split} | seeds: {args.seeds}")
+    X = T.load_inputs(args.data_dir, split, feature_set=fset)
     y = T.load_labels(args.data_dir, split, mode)
     end_row = T.load_end_rows(args.data_dir, split)
     rows = T.load_rows(args.data_dir)
@@ -145,8 +150,10 @@ def main(argv=None):
 
     results = {
         "script": "evaluate.py",
-        "label_mode": mode, "split": split, "seeds": args.seeds, "args": vars(args),
+        "label_mode": mode, "feature_set": fset, "feature_names": FEATURE_SETS[fset],
+        "split": split, "seeds": args.seeds, "args": vars(args),
         "git": T.git_state(), "manifest": T.manifest_info(args.data_dir),
+        "scaler": T.scaler_info(args.data_dir),
         "n_sequences": int(len(y)),
         "true_label_counts": np.bincount(y, minlength=NUM_CLASSES).tolist(),
         "per_seed": {}, "baselines": {},
@@ -154,8 +161,8 @@ def main(argv=None):
 
     accs = []
     for seed in args.seeds:
-        path = T.checkpoint_path(args.models_dir, mode, seed)
-        model = T.load_model(path)
+        path = T.checkpoint_path(args.models_dir, mode, fset, seed)
+        model = T.load_model(path, n_features=T.num_features(fset))
         probs = T.predict_probs(model, X)
         s = summarize(probs.argmax(axis=1).astype(np.int64), y)
         s["checkpoint"] = path
@@ -171,13 +178,13 @@ def main(argv=None):
     base = {
         "majority_train": baseline_majority(y_train, len(y)),
         "rule_mid_vs_past_avg": baseline_rule(rows["mid_price"], rows["past_avg_mid"], end_row),
-        "logreg_last_row": baseline_logreg(args.data_dir, mode, X, y_train),
+        "logreg_last_row": baseline_logreg(args.data_dir, mode, X, y_train, fset),
     }
     for name, preds in base.items():
         results["baselines"][name] = summarize(preds, y)
         print_summary(f"baseline: {name}", results["baselines"][name])
 
-    print(f"\n=== Summary ({split}, label mode {mode}) ===")
+    print(f"\n=== Summary ({split}, label mode {mode}, feature set {fset}) ===")
     print(f"{'method':<28}{'accuracy':>10}")
     print(f"{'model (mean +- sample std)':<28}{accs.mean():>10.4f}  +- {std:.4f}  (n={len(accs)} seeds)")
     for name in base:

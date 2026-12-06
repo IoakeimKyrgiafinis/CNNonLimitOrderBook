@@ -1,7 +1,7 @@
 """
 Backtest of the model's UP/DOWN signals on the held-out test split.
 
-    python backtest.py --label-mode smoothed [--diagnose]
+    python backtest.py --label-mode smoothed --feature-set core3 --fill touch [--diagnose]
 
 Timing convention (row time, rows are the time-ordered entries of rows.npz):
   * A sequence k has decision row d_k = end_row[k] (its last input row).
@@ -14,12 +14,17 @@ Timing convention (row time, rows are the time-ordered entries of rows.npz):
     last row; if that leaves no room (<= entry row) the trade is skipped.
   * After a trade closes, the next one can only start from a sequence with
     d > exit_row - 1 (the exit decision row): no overlapping positions.
-  * Fills are at mid (no spread paid); a fee of FEE_RATE per side is charged
-    for the net columns.
+  * Fill model (--fill):
+      mid    both legs at the mid price (no spread paid);
+      touch  the spread is crossed: a long enters at ask[entry_row] and exits at
+             bid[exit_row], a short enters at bid[entry_row] and exits at ask[exit_row]
+             (bid/ask = best bid_price_1 / ask_price_1 stored in rows.npz).
+    gross return = direction * (exit fill - entry fill) / entry fill.
+    A fee of FEE_RATE per side is charged for the net columns.
 
-Threshold selection uses the VAL split only (hold = HOLD_PERIODS[0], highest
-mean gross return per trade among thresholds with >= MIN_TRADES_FOR_SELECTION
-trades). TEST is then evaluated with that threshold, and at 0.8 for continuity
+Threshold selection uses the VAL split only (hold = HOLD_PERIODS[0], same fill mode
+as the test run, highest mean gross return per trade among thresholds with
+>= MIN_TRADES_FOR_SELECTION trades). TEST is then evaluated with that threshold, and at 0.8 for continuity
 with earlier reports.
 
 run_engine() is a pure numpy function (no torch import at module level).
@@ -33,6 +38,7 @@ import numpy as np
 from config import (
     DATA_DIR, MODELS_DIR, RUNS_DIR, SEEDS, LABEL_MODES, DEFAULT_LABEL_MODE, K_WINDOW,
     FEE_RATE, FEE_TIERS_BP, CONFIDENCE_GRID, MIN_TRADES_FOR_SELECTION, HOLD_PERIODS,
+    FEATURE_SETS, DEFAULT_FEATURE_SET, FILL_MODES, DEFAULT_FILL,
 )
 
 CLASS_NAMES = ["DOWN", "FLAT", "UP"]
@@ -67,13 +73,17 @@ def segment_run_ends(segment_id: np.ndarray) -> np.ndarray:
     return np.concatenate([change, [n - 1]]).astype(np.int64)
 
 
-def run_engine(signals, end_row, mid, segment_id, hold: int) -> dict:
+def run_engine(signals, end_row, mid, segment_id, hold: int, fill: str = "mid",
+               bid=None, ask=None) -> dict:
     """
     signals    int array (n,) in {-1, 0, +1}, one per sequence
     end_row    int array (n,), strictly increasing decision rows (indices into mid)
     mid        float array (N,) mid prices, row-time ordered
     segment_id int array (N,), -1 = unknown (such decision rows are skipped)
     hold       maximum holding time in rows
+    fill       "mid": both legs at mid. "touch": long enters at ask[entry] / exits at bid[exit],
+               short enters at bid[entry] / exits at ask[exit]; needs bid and ask (float arrays,
+               same length as mid)
 
     Returns a dict of equal-length arrays (decision_row, entry_row, exit_row, direction,
     gross_return, exit_reason) plus counters skipped_boundary / skipped_no_room.
@@ -87,6 +97,15 @@ def run_engine(signals, end_row, mid, segment_id, hold: int) -> dict:
     if len(end_row) > 1 and not np.all(np.diff(end_row) > 0):
         raise ValueError("end_row must be strictly increasing")
     n_rows = len(mid)
+    if fill not in FILL_MODES:
+        raise ValueError(f"fill must be one of {list(FILL_MODES)}, got {fill!r}")
+    if fill == "touch":
+        if bid is None or ask is None:
+            raise ValueError("fill='touch' needs bid and ask arrays")
+        bid = np.asarray(bid, dtype=np.float64)
+        ask = np.asarray(ask, dtype=np.float64)
+        if len(bid) != n_rows or len(ask) != n_rows:
+            raise ValueError("bid and ask must have the same length as mid")
     if len(end_row) and (end_row.min() < 0 or end_row.max() >= n_rows):
         raise ValueError("end_row out of range of mid")
 
@@ -146,14 +165,22 @@ def run_engine(signals, end_row, mid, segment_id, hold: int) -> dict:
     ext = np.array(ext, dtype=np.int64)
     dirs = np.array(dirs, dtype=np.int64)
     reasons = np.array(reasons, dtype=np.int64)
-    gross = dirs * (mid[ext] - mid[ent]) / mid[ent] if len(dec) else np.zeros(0)
+    if not len(dec):
+        gross = np.zeros(0)
+    elif fill == "mid":
+        gross = dirs * (mid[ext] - mid[ent]) / mid[ent]
+    else:
+        long_ = dirs == 1
+        entry_px = np.where(long_, ask[ent], bid[ent])
+        exit_px = np.where(long_, bid[ext], ask[ext])
+        gross = dirs * (exit_px - entry_px) / entry_px
 
     if len(dec) > 1:
         assert np.all(ent[1:] > ext[:-1]), "overlapping trades"
 
     return {
         "decision_row": dec, "entry_row": ent, "exit_row": ext, "direction": dirs,
-        "gross_return": gross, "exit_reason": reasons,
+        "gross_return": gross, "exit_reason": reasons, "fill": fill,
         "skipped_boundary": skipped_boundary, "skipped_no_room": skipped_no_room,
     }
 
@@ -271,17 +298,19 @@ def diagnose_classes(mid, segment_id, end_row, classes, k: int = K_WINDOW) -> di
 
 # 5. Per-seed backtest from probabilities
 
-def backtest_from_probs(probs_val, end_val, probs_test, end_test, mid, segment_id) -> dict:
+def backtest_from_probs(probs_val, end_val, probs_test, end_test, mid, segment_id,
+                        fill: str = DEFAULT_FILL, bid=None, ask=None) -> dict:
     hold0 = HOLD_PERIODS[0]
     val_grid = {}
     for thr in CONFIDENCE_GRID:
-        res = run_engine(generate_signals(probs_val, thr), end_val, mid, segment_id, hold0)
+        res = run_engine(generate_signals(probs_val, thr), end_val, mid, segment_id, hold0,
+                         fill, bid, ask)
         val_grid[thr] = trade_stats(res)
     thr_sel, qualified = select_threshold(val_grid)
 
     def test_at(thr):
         sig = generate_signals(probs_test, thr)
-        return {int(h): trade_stats(run_engine(sig, end_test, mid, segment_id, h)) for h in HOLD_PERIODS}
+        return {int(h): trade_stats(run_engine(sig, end_test, mid, segment_id, h, fill, bid, ask)) for h in HOLD_PERIODS}
 
     return {
         "val_grid_hold": int(hold0),
@@ -355,11 +384,14 @@ def print_aggregate(title: str, agg: dict, thresholds):
 def parse_args(argv=None):
     p = argparse.ArgumentParser(description="Backtest model signals on test (threshold chosen on val).")
     p.add_argument("--label-mode", choices=list(LABEL_MODES), default=DEFAULT_LABEL_MODE)
+    p.add_argument("--feature-set", choices=list(FEATURE_SETS), default=DEFAULT_FEATURE_SET)
+    p.add_argument("--fill", choices=list(FILL_MODES), default=DEFAULT_FILL,
+                   help="mid: both legs at mid; touch: buy at ask / sell at bid")
     p.add_argument("--seeds", type=int, nargs="+", default=list(SEEDS))
     p.add_argument("--data-dir", default=DATA_DIR)
     p.add_argument("--models-dir", default=MODELS_DIR)
     p.add_argument("--runs-dir", default=RUNS_DIR)
-    p.add_argument("--out", default=None, help="JSON output path (default RUNS_DIR/backtest_{mode}.json)")
+    p.add_argument("--out", default=None, help="JSON output path (default RUNS_DIR/backtest_{mode}_{fset}_{fill}.json)")
     p.add_argument("--diagnose", action="store_true",
                    help="forward-return check of UP/DOWN predictions and true labels on test")
     return p.parse_args(argv)
@@ -369,21 +401,31 @@ def main(argv=None):
     import train as T   # imports torch; kept out of module level so run_engine is torch-free
 
     args = parse_args(argv)
-    mode = args.label_mode
-    out_path = args.out or os.path.join(args.runs_dir, f"backtest_{mode}.json")
+    mode, fset, fill = args.label_mode, args.feature_set, args.fill
+    out_path = args.out or os.path.join(args.runs_dir, f"backtest_{mode}_{fset}_{fill}.json")
 
-    print(f"Device: {T.DEVICE} | label mode: {mode} | seeds: {args.seeds}")
+    print(f"Device: {T.DEVICE} | label mode: {mode} | feature set: {fset} | fill: {fill} | seeds: {args.seeds}")
     rows = T.load_rows(args.data_dir)
     mid = rows["mid_price"].astype(np.float64)
     seg = rows["segment_id"]
-    X_val, end_val = T.load_inputs(args.data_dir, "val"), T.load_end_rows(args.data_dir, "val")
-    X_test, end_test = T.load_inputs(args.data_dir, "test"), T.load_end_rows(args.data_dir, "test")
+    bid = ask = None
+    if fill == "touch":
+        if "bid_price_1" not in rows or "ask_price_1" not in rows:
+            raise SystemExit("rows.npz has no bid_price_1/ask_price_1: re-run export_sequences.py")
+        bid = rows["bid_price_1"].astype(np.float64)
+        ask = rows["ask_price_1"].astype(np.float64)
+    X_val = T.load_inputs(args.data_dir, "val", feature_set=fset)
+    end_val = T.load_end_rows(args.data_dir, "val")
+    X_test = T.load_inputs(args.data_dir, "test", feature_set=fset)
+    end_test = T.load_end_rows(args.data_dir, "test")
     print(f"val: {len(end_val):,} sequences | test: {len(end_test):,} sequences | rows: {len(mid):,}")
 
     results = {
-        "script": "backtest.py", "label_mode": mode, "seeds": args.seeds, "args": vars(args),
+        "script": "backtest.py", "label_mode": mode, "feature_set": fset,
+        "feature_names": FEATURE_SETS[fset], "seeds": args.seeds, "args": vars(args),
         "git": T.git_state(), "manifest": T.manifest_info(args.data_dir),
-        "fill": "mid", "fee_rate_per_side": FEE_RATE, "fee_tiers_bp": FEE_TIERS_BP,
+        "scaler": T.scaler_info(args.data_dir),
+        "fill": fill, "fee_rate_per_side": FEE_RATE, "fee_tiers_bp": FEE_TIERS_BP,
         "bootstrap": {"block": BOOTSTRAP_BLOCK, "resamples": BOOTSTRAP_RESAMPLES, "seed": BOOTSTRAP_SEED},
         "per_seed": {},
     }
@@ -391,12 +433,13 @@ def main(argv=None):
 
     probs_test_by_seed = {}
     for seed in args.seeds:
-        model = T.load_model(T.checkpoint_path(args.models_dir, mode, seed))
+        model = T.load_model(T.checkpoint_path(args.models_dir, mode, fset, seed),
+                             n_features=T.num_features(fset))
         probs_val = T.predict_probs(model, X_val)
         probs_test = T.predict_probs(model, X_test)
         probs_test_by_seed[seed] = probs_test
 
-        r = backtest_from_probs(probs_val, end_val, probs_test, end_test, mid, seg)
+        r = backtest_from_probs(probs_val, end_val, probs_test, end_test, mid, seg, fill, bid, ask)
         results["per_seed"][str(seed)] = r
 
         print(f"\n########## seed {seed} ##########")

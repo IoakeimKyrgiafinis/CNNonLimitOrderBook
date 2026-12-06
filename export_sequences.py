@@ -17,13 +17,18 @@ c2 = int(N * (TRAIN_FRAC + VAL_FRAC)).
 
 Output files (in DATA_DIR):
     rows.npz               snapshot_id, mid_price, past_avg_mid (NaN if NULL),
-                           segment_id (-1 if NULL), one entry per row
-    X_{split}.npy          float32 [n, SEQ_LEN, NUM_FEATURES], unscaled
+                           segment_id (-1 if NULL), bid_price_1, ask_price_1
+                           (float64), one entry per row
+    scaler.json            per-feature mean / std fitted on the rows covered by
+                           TRAIN windows only (see fit_scaler)
+    X_{split}.npy          float32 [n, SEQ_LEN, NUM_FEATURES], standardised with
+                           the train-only scaler: (x - mean) / std
     y_{split}_{mode}.npy   int64 in {0,1,2} = {DOWN, FLAT, UP}, per LABEL_MODES
     end_row_{split}.npy    int64 [n], row index of each sequence's last row
-    manifest.json          counts, drops, class balance, time spans, config
+    manifest.json          counts, drops, class balance, time spans, scaler, config
 """
 
+import hashlib
 import json
 import os
 from datetime import datetime, timezone
@@ -108,6 +113,50 @@ def split_drop_counts(valid_end_rows, n_rows: int, seq_len: int = SEQ_LEN, k_win
     }
 
 
+STD_FLOOR = 1e-12
+
+
+def train_window_rows(train_end_rows, seq_len: int, n_rows: int) -> np.ndarray:
+    """bool [n_rows]: True for every row s..e of some training window (s = e - seq_len + 1)."""
+    e = np.asarray(train_end_rows, dtype=np.int64)
+    diff = np.zeros(n_rows + 1, dtype=np.int64)
+    np.add.at(diff, e - seq_len + 1, 1)
+    np.add.at(diff, e + 1, -1)
+    return np.cumsum(diff[:-1]) > 0
+
+
+def fit_scaler(feature_matrix, train_end_rows, seq_len: int = SEQ_LEN) -> dict:
+    """
+    Per-feature mean and std (float64, population std, floored at STD_FLOOR) over the
+    rows covered by training windows only: the union of rows s..e, s = e - seq_len + 1,
+    over all training end rows e. Rows outside (val, test, purged/embargoed) never
+    contribute, so nothing from the future leaks into the statistics.
+
+    feature_matrix : [N, F] row-level features (NaN allowed outside training windows)
+    Returns {"mean": [F], "std": [F], "n_rows_used": int, "row_range_used": [first, last]}.
+    """
+    feats = np.asarray(feature_matrix, dtype=np.float64)
+    mask = train_window_rows(train_end_rows, seq_len, len(feats))
+    if not mask.any():
+        raise ValueError("no training windows: cannot fit scaler")
+    used = feats[mask]
+    if not np.isfinite(used).all():
+        raise ValueError("non-finite feature values inside training windows")
+    rows_idx = np.flatnonzero(mask)
+    return {
+        "mean": used.mean(axis=0),
+        "std": np.maximum(used.std(axis=0), STD_FLOOR),
+        "n_rows_used": int(mask.sum()),
+        "row_range_used": [int(rows_idx[0]), int(rows_idx[-1])],
+    }
+
+
+def apply_scaler(x, mean, std) -> np.ndarray:
+    """(x - mean) / std over the last axis, computed in float64, returned as float32."""
+    x = np.asarray(x, dtype=np.float64)
+    return ((x - np.asarray(mean, dtype=np.float64)) / np.asarray(std, dtype=np.float64)).astype(np.float32)
+
+
 def build_sequences(features: np.ndarray, end_rows: np.ndarray, seq_len: int = SEQ_LEN,
                     out: np.ndarray = None) -> np.ndarray:
     """features [N, F] float32 -> [n, seq_len, F]; chunked to bound memory."""
@@ -134,7 +183,9 @@ def fetch_rows():
             {label_cols},
             l.segment_id::float8,
             l.past_avg_mid::float8,
-            EXTRACT(EPOCH FROM s.received_at)::float8
+            EXTRACT(EPOCH FROM s.received_at)::float8,
+            s.bid_price_1::float8,
+            s.ask_price_1::float8
         FROM lob_features f
         LEFT JOIN lob_labels l
                ON l.snapshot_id = f.snapshot_id
@@ -170,9 +221,10 @@ def main():
     seg_raw = data[:, 2 + NUM_FEATURES + n_lab]
     past_avg_mid = data[:, 3 + NUM_FEATURES + n_lab].astype(np.float64)
     received = data[:, 4 + NUM_FEATURES + n_lab]
+    bid_price_1 = data[:, 5 + NUM_FEATURES + n_lab].astype(np.float64)
+    ask_price_1 = data[:, 6 + NUM_FEATURES + n_lab].astype(np.float64)
 
     segment_id = np.where(np.isnan(seg_raw), -1, seg_raw).astype(np.int64)
-    features = feats64.astype(np.float32)
     mid_return_isnull = np.isnan(feats64[:, FEATURE_COLUMNS.index("mid_return")])
     label_ok = ~np.isnan(label_cols).any(axis=1)
     labels = {mode: label_cols[:, j] for j, mode in enumerate(LABEL_MODES)}
@@ -188,9 +240,26 @@ def main():
     drops = split_drop_counts(valid_ends, n)
     c1, c2 = cut_points(n)
 
+    # standardise with statistics from the rows inside training windows only
+    scaler = fit_scaler(feats64, splits["train"], SEQ_LEN)
+    features = apply_scaler(feats64, scaler["mean"], scaler["std"])   # float32 [N, F]
+
     os.makedirs(DATA_DIR, exist_ok=True)
+    scaler_path = os.path.join(DATA_DIR, "scaler.json")
+    with open(scaler_path, "w") as f:
+        json.dump({
+            "feature_names": FEATURE_COLUMNS,
+            "mean": scaler["mean"].tolist(),
+            "std": scaler["std"].tolist(),
+            "n_rows_used": scaler["n_rows_used"],
+            "row_range_used": scaler["row_range_used"],
+        }, f, indent=2)
+    with open(scaler_path, "rb") as f:
+        scaler_sha256 = hashlib.sha256(f.read()).hexdigest()
+
     np.savez(os.path.join(DATA_DIR, "rows.npz"), snapshot_id=snapshot_id, mid_price=mid_price,
-             past_avg_mid=past_avg_mid, segment_id=segment_id)
+             past_avg_mid=past_avg_mid, segment_id=segment_id,
+             bid_price_1=bid_price_1, ask_price_1=ask_price_1)
 
     manifest_splits = {}
     for name in SPLITS:
@@ -244,6 +313,16 @@ def main():
             "embargo_val": drops["embargo_val"],
             "purge_val": drops["purge_val"],
             "embargo_test": drops["embargo_test"],
+        },
+        "scaler": {
+            "file": "scaler.json",
+            "sha256": scaler_sha256,
+            "fit_on": "rows covered by train windows only",
+            "feature_names": FEATURE_COLUMNS,
+            "mean": scaler["mean"].tolist(),
+            "std": scaler["std"].tolist(),
+            "n_rows_used": scaler["n_rows_used"],
+            "row_range_used": scaler["row_range_used"],
         },
         "splits": manifest_splits,
         "config": {
