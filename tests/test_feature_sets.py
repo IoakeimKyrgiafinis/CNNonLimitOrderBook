@@ -41,7 +41,8 @@ def test_load_inputs_feature_set_and_default(data_dir):
 
 
 def test_checkpoint_path_names_feature_set():
-    assert T.checkpoint_path("m", "smoothed", "core3", 1).replace("\\", "/") == "m/smoothed_core3_seed1.pt"
+    p = T.checkpoint_path("m", "smoothed", "core3", "base", 1, 100, 1).replace("\\", "/")
+    assert p == "m/smoothed_core3_base_s1_L100_seed1.pt"
 
 
 def test_unknown_feature_set_rejected(data_dir):
