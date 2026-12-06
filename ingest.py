@@ -19,6 +19,7 @@ from config import (DB_CONFIG, SYMBOL, DEPTH_LEVELS, BATCH_SIZE, MAX_RECONNECTS,
 
 batch = []   # in-memory buffer before db insert
 rows_total = 0 #rows inserted this run
+dupes_total = 0 #rows rejected by the unique (symbol, exchange_ts) index this run
 reconnects = 0 #reconnection counter
 run_id = str(uuid.uuid4())
 conn= None #psycopg2 connection
@@ -45,10 +46,11 @@ def ensure_connection():
 
     return conn
 
-def insert_batch(records:list):
+def insert_batch(records:list) -> int:
     #bulk insert list of snapshot dicts in lob_snapshots
+    #returns the number of rows actually inserted (duplicates of (symbol, exchange_ts) are skipped)
     if not records:
-        return
+        return 0
     
     #build column list dynamically from DEPTH_LEVELS
 
@@ -58,12 +60,12 @@ def insert_batch(records:list):
             for i in range (1,DEPTH_LEVELS+1):
                 side_cols.append(f'{side}_{field}_{i}')
 
-    columns = ['exchange_ts','symbol'] + side_cols
+    columns = ['exchange_ts','symbol','received_ns'] + side_cols
 
     values = []
 
     for r in records:
-        row = [r['exchange_ts'], r['symbol']]
+        row = [r['exchange_ts'], r['symbol'], r['received_ns']]
         for col in side_cols:
             row.append(r[col])
 
@@ -72,13 +74,17 @@ def insert_batch(records:list):
     sql = f""" 
         INSERT INTO lob_snapshots ({', '.join(columns)})
         VALUES %s
+        ON CONFLICT (symbol, exchange_ts) DO NOTHING
+        RETURNING id
     """
 
     c = ensure_connection()
     with c.cursor() as cur:
-        psycopg2.extras.execute_values(cur,sql,values, page_size =BATCH_SIZE)
-        
+        #fetch=True collects the RETURNING rows of every page, so the count is exact
+        inserted = psycopg2.extras.execute_values(cur,sql,values, page_size =BATCH_SIZE, fetch=True)
+
     c.commit()
+    return len(inserted)
 
 
 def start_run():
@@ -101,31 +107,32 @@ def finish_run():
     #update lob_runs with final row count and end time
     try:
         c= ensure_connection()
-        with c.cursor as cur:
+        with c.cursor() as cur:
             cur.execute("""
                 UPDATE lob_runs
-                SET ended at = NOW(), rows_collected = %s
+                SET ended_at = NOW(), rows_collected = %s
                 WHERE run_id = %s
                     
             """, (rows_total, run_id))
         c.commit()
         print(f'[{ts()}] Run finished | rows={rows_total}')
     except Exception as e:
-        print(f'[{ts()}] Could not update lob_runs')
+        print(f'[{ts()}] Could not update lob_runs: {e!r}')
 
 #parsing
 
 def parse_message(raw:str) -> dict | None :
     """
-    Parse a binance depth update message into a flat dict
-    Binance sends
+    Parse a binance partial-depth message into a flat dict
+    The partial book depth stream sends
     {
-                "E": < event time ms>
-                "b":[['price','qty'],...], #bids
-                "a":[['price','qty'],...]   #asks    
-    
+                "lastUpdateId": <int>,        #update counter of the book, NOT a time
+                "bids":[['price','qty'],...],
+                "asks":[['price','qty'],...]
     }
-    
+    There is no event time in this stream. exchange_ts holds lastUpdateId (a monotonic
+    update counter); the real receive time is added by on_message as received_ns.
+
     """
     try:
         msg = json.loads(raw)
@@ -160,22 +167,26 @@ def parse_message(raw:str) -> dict | None :
 #websocket callbacks
 
 def on_message(ws, message):
-    global batch,rows_total
-    
+    global batch,rows_total,dupes_total
+
+    received_ns = time.time_ns()   #taken first, before parsing
     record=parse_message(message)
     if record is None:
         return
-    
+    record['received_ns'] = received_ns
+
     batch.append(record)
 
     if len(batch) >= BATCH_SIZE:
         try:
-            insert_batch(batch)
-            rows_total += len(batch)
+            n_passed = len(batch)
+            n_inserted = insert_batch(batch)
+            rows_total += n_inserted
+            dupes_total += n_passed - n_inserted
             batch = []
 
             if rows_total % LOG_EVERY_N < BATCH_SIZE:
-                print(f'[{ts()}] Rows inserted: {rows_total:,}')
+                print(f'[{ts()}] Rows inserted: {rows_total:,} | duplicates rejected: {dupes_total:,}')
 
         except Exception as e:
             print(f'[{ts()}], Insert error {e}')
@@ -264,4 +275,4 @@ if __name__ == "__main__":
     ensure_connection()
     start_run()
     run_with_reconnect()    
-  
+  

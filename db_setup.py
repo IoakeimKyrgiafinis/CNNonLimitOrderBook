@@ -82,6 +82,22 @@ def create_indexes(cur):
 
     """)
 
+    #one row per (symbol, update counter); ingest.py relies on it for ON CONFLICT DO NOTHING
+    cur.execute("""
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_snap_symbol_update_id
+        ON lob_snapshots (symbol, exchange_ts);
+
+    """)
+
+
+def migrate_columns(cur):
+    #columns added after the first release; idempotent
+
+    #local receive time in ns since epoch (time.time_ns() in ingest.py); NULL for older rows
+    cur.execute("""
+        ALTER TABLE lob_snapshots ADD COLUMN IF NOT EXISTS received_ns BIGINT;
+    """)
+
 
 #entry point
 
@@ -95,17 +111,22 @@ def main():
         print('Creating tables...')
         create_tables(cur)
 
+        print('Adding new columns (if missing)')
+        migrate_columns(cur)
+
         print('Creating Indexes')
         create_indexes(cur)
     
     conn.close()
 
-    print('Done. Schmema is ready')
+    print('Done. Schema is ready')
     print(f'\nTable: lob_snapshots ({DEPTH_LEVELS*4} price/vol columns +metadata)')
     print( "Table: lob_runs (One row per ingestion session)")
     print('Index: (symbol, exchange) -primary query pattern')
     print('Index: (exchange_ts DESC) - time-window queries')
     print('Index: (received_at DESC) -latest snapshot lookups')
+    print('Unique index: (symbol, exchange_ts) - duplicate update ids are rejected')
+    print('Column: received_ns - local receive time (ns), NULL for rows collected before it existed')
 
 if __name__ == "__main__":
-    main()
+    main()

@@ -34,6 +34,13 @@ def create_labels_table(cur):
     """)
 
 
+def add_segment_and_from_mid_columns(cur):
+    """Idempotent: columns added after the first version of the table."""
+    cur.execute("ALTER TABLE lob_labels ADD COLUMN IF NOT EXISTS segment_id INTEGER;")
+    cur.execute("ALTER TABLE lob_labels ADD COLUMN IF NOT EXISTS pct_change_from_mid NUMERIC(18, 10);")
+    cur.execute("ALTER TABLE lob_labels ADD COLUMN IF NOT EXISTS label_from_mid SMALLINT;")
+
+
 def create_indexes(cur):
     cur.execute("""
         CREATE INDEX IF NOT EXISTS idx_labels_symbol_ts
@@ -56,6 +63,9 @@ def main():
     with conn.cursor() as cur:
         print("Creating lob_labels table...")
         create_labels_table(cur)
+
+        print("Adding segment_id / pct_change_from_mid / label_from_mid columns...")
+        add_segment_and_from_mid_columns(cur)
 
         print("Creating indexes...")
         create_indexes(cur)
