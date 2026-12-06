@@ -1,38 +1,75 @@
 """
 Trains LOBTransformer on the exported sequences.
+
+Only the train and val splits are ever loaded here; the test split is
+read by evaluate.py and backtest.py.
+
+    python train.py --label-mode smoothed --seed 0
+
+Writes
+    MODELS_DIR/{mode}_seed{seed}.pt          best-val-loss checkpoint (state_dict)
+    RUNS_DIR/train_{mode}_seed{seed}.json    run log (config, args, git state,
+                                             data manifest, class counts, per-epoch history)
 """
 
+import argparse
+import hashlib
+import json
 import os
+import random
+import subprocess
 import time
+
 import numpy as np
 import torch
 import torch.nn as nn
 from torch.utils.data import Dataset, DataLoader
 
+import config
+from config import (
+    DATA_DIR, MODELS_DIR, RUNS_DIR, SEEDS, TRAIN_BATCH_SIZE, NUM_EPOCHS,
+    LEARNING_RATE, WEIGHT_DECAY, LABEL_MODES, DEFAULT_LABEL_MODE,
+)
 from model import LOBTransformer
-
-# Config 
-DATA_DIR        = "data"
-CHECKPOINT_PATH = "best_model.pt"
-
-BATCH_SIZE      = 128
-NUM_EPOCHS      = 15
-LEARNING_RATE   = 3e-4
-WEIGHT_DECAY    = 1e-3
 
 # Use nvidia gpu for training
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
+CLASS_NAMES = ["DOWN", "FLAT", "UP"]
+NUM_CLASSES = 3
 
-# Dataset 
+
+# Paths, labels, data
+
+def checkpoint_path(models_dir: str, label_mode: str, seed: int) -> str:
+    return os.path.join(models_dir, f"{label_mode}_seed{seed}.pt")
+
+
+def load_labels(data_dir: str, split: str, label_mode: str) -> np.ndarray:
+    return np.load(os.path.join(data_dir, f"y_{split}_{label_mode}.npy"))
+
+
+def load_inputs(data_dir: str, split: str, mmap: bool = False) -> np.ndarray:
+    return np.load(os.path.join(data_dir, f"X_{split}.npy"), mmap_mode="r" if mmap else None)
+
+
+def load_end_rows(data_dir: str, split: str) -> np.ndarray:
+    return np.load(os.path.join(data_dir, f"end_row_{split}.npy"))
+
+
+def load_rows(data_dir: str) -> dict:
+    """rows.npz as a dict of arrays: snapshot_id, mid_price, past_avg_mid, segment_id."""
+    with np.load(os.path.join(data_dir, "rows.npz")) as z:
+        return {k: z[k] for k in z.files}
+
 
 class LOBDataset(Dataset):
-    def __init__(self, split: str):
-        x_path   = os.path.join(DATA_DIR, f"X_{split}.npy")
-        y_path   = os.path.join(DATA_DIR, f"y_{split}.npy")
+    def __init__(self, split: str, label_mode: str = DEFAULT_LABEL_MODE, data_dir: str = DATA_DIR):
+        if label_mode not in LABEL_MODES:
+            raise ValueError(f"label_mode must be one of {list(LABEL_MODES)}, got {label_mode!r}")
 
-        self.X = np.load(x_path)
-        self.y = np.load(y_path)
+        self.X = load_inputs(data_dir, split)
+        self.y = load_labels(data_dir, split, label_mode)
 
         assert len(self.X) == len(self.y)
 
@@ -45,7 +82,109 @@ class LOBDataset(Dataset):
         return x, y
 
 
-# Class weights 
+# Inference (used by evaluate.py and backtest.py)
+
+def load_model(path: str, device=DEVICE) -> LOBTransformer:
+    model = LOBTransformer().to(device)
+    model.load_state_dict(torch.load(path, map_location=device))
+    model.eval()
+    return model
+
+
+def predict_probs(model, X: np.ndarray, device=DEVICE, batch_size: int = 1024) -> np.ndarray:
+    """Softmax probabilities, float32 array (n, 3), in the row order of X."""
+    model.eval()
+    out = []
+    with torch.no_grad():
+        for start in range(0, len(X), batch_size):
+            xb = torch.from_numpy(np.ascontiguousarray(X[start:start + batch_size])).to(device)
+            out.append(torch.softmax(model(xb), dim=1).cpu().numpy())
+    if not out:
+        return np.zeros((0, NUM_CLASSES), dtype=np.float32)
+    return np.concatenate(out, axis=0)
+
+
+# Reproducibility and run metadata
+
+def set_seed(seed: int):
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    torch.cuda.manual_seed_all(seed)
+    torch.backends.cudnn.deterministic = True
+    torch.backends.cudnn.benchmark = False
+
+
+def seed_worker(worker_id: int):
+    """DataLoader worker_init_fn: derive python/numpy seeds from the torch worker seed."""
+    worker_seed = torch.initial_seed() % 2**32
+    np.random.seed(worker_seed)
+    random.seed(worker_seed)
+
+
+def git_state() -> dict:
+    """Commit hash and dirty flag of the repo this file lives in (None if git is unavailable)."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    try:
+        commit = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=here, capture_output=True, text=True, check=True
+        ).stdout.strip()
+        status = subprocess.run(
+            ["git", "status", "--porcelain"], cwd=here, capture_output=True, text=True, check=True
+        ).stdout
+        return {"commit": commit, "dirty": bool(status.strip())}
+    except (OSError, subprocess.CalledProcessError):
+        return {"commit": None, "dirty": None}
+
+
+def sha256_file(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def manifest_info(data_dir: str) -> dict:
+    """Contents and sha256 of data_dir/manifest.json (None fields if the file is missing)."""
+    path = os.path.join(data_dir, "manifest.json")
+    if not os.path.exists(path):
+        return {"path": path, "sha256": None, "contents": None}
+    with open(path, "r", encoding="utf-8") as f:
+        contents = json.load(f)
+    return {"path": path, "sha256": sha256_file(path), "contents": contents}
+
+
+def config_snapshot() -> dict:
+    keys = [
+        "SEQ_LEN", "K_WINDOW", "LABEL_THRESHOLD", "LABEL_MODES", "DEFAULT_LABEL_MODE",
+        "NUM_FEATURES", "FEATURE_COLUMNS", "TRAIN_FRAC", "VAL_FRAC", "SEEDS",
+        "TRAIN_BATCH_SIZE", "NUM_EPOCHS", "LEARNING_RATE", "WEIGHT_DECAY",
+        "FEE_RATE", "FEE_TIERS_BP", "CONFIDENCE_GRID", "MIN_TRADES_FOR_SELECTION",
+        "HOLD_PERIODS",
+    ]
+    return {k: getattr(config, k) for k in keys}
+
+
+def write_json(path: str, obj):
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(obj, f, indent=2, default=_json_default)
+
+
+def _json_default(o):
+    if isinstance(o, (np.integer,)):
+        return int(o)
+    if isinstance(o, (np.floating,)):
+        return float(o)
+    if isinstance(o, np.ndarray):
+        return o.tolist()
+    if isinstance(o, (tuple, set)):
+        return list(o)
+    raise TypeError(f"not JSON serializable: {type(o)}")
+
+
+# Class weights
 
 def compute_class_weights(y: np.ndarray, num_classes: int = 3, smoothing: float = 0.3) -> torch.Tensor:
     counts = np.bincount(y, minlength=num_classes).astype(np.float32)
@@ -54,7 +193,7 @@ def compute_class_weights(y: np.ndarray, num_classes: int = 3, smoothing: float 
     return torch.tensor(weights, dtype=torch.float32)
 
 
-#  Train / eval loops 
+# Train / eval loops
 
 def run_epoch(model, loader, criterion, optimizer=None):
     is_training = optimizer is not None
@@ -95,20 +234,53 @@ def run_epoch(model, loader, criterion, optimizer=None):
     return avg_loss, accuracy
 
 
-# Entry point 
+# Entry point
 
-def main():
-    print(f"Device: {DEVICE}")
+def parse_args(argv=None):
+    p = argparse.ArgumentParser(description="Train LOBTransformer (train/val splits only).")
+    p.add_argument("--label-mode", choices=list(LABEL_MODES), default=DEFAULT_LABEL_MODE)
+    p.add_argument("--seed", type=int, default=SEEDS[0])
+    p.add_argument("--data-dir", default=DATA_DIR)
+    p.add_argument("--epochs", type=int, default=NUM_EPOCHS)
+    p.add_argument("--models-dir", default=MODELS_DIR, help="where checkpoints are written")
+    p.add_argument("--runs-dir", default=RUNS_DIR, help="where run logs are written")
+    return p.parse_args(argv)
 
-    print("\nLoading datasets...")
-    train_ds = LOBDataset("train")
-    val_ds   = LOBDataset("val")
+
+def main(argv=None):
+    args = parse_args(argv)
+    mode, seed = args.label_mode, args.seed
+
+    set_seed(seed)
+    gen = torch.Generator()
+    gen.manual_seed(seed)
+
+    ckpt_path = checkpoint_path(args.models_dir, mode, seed)
+    log_path = os.path.join(args.runs_dir, f"train_{mode}_seed{seed}.json")
+    os.makedirs(args.models_dir, exist_ok=True)
+
+    print(f"Device: {DEVICE} | label mode: {mode} | seed: {seed}")
+
+    print("\nLoading datasets (train, val)...")
+    train_ds = LOBDataset("train", mode, args.data_dir)
+    val_ds   = LOBDataset("val", mode, args.data_dir)
 
     print(f"  train: {len(train_ds):,} sequences")
     print(f"  val:   {len(val_ds):,} sequences")
 
-    train_loader = DataLoader(train_ds, batch_size=BATCH_SIZE, shuffle=True)
-    val_loader   = DataLoader(val_ds,   batch_size=BATCH_SIZE, shuffle=False)
+    train_loader = DataLoader(
+        train_ds, batch_size=TRAIN_BATCH_SIZE, shuffle=True,
+        generator=gen, worker_init_fn=seed_worker,
+    )
+    val_loader = DataLoader(
+        val_ds, batch_size=TRAIN_BATCH_SIZE, shuffle=False,
+        worker_init_fn=seed_worker,
+    )
+
+    class_counts = {
+        "train": np.bincount(train_ds.y, minlength=NUM_CLASSES).tolist(),
+        "val":   np.bincount(val_ds.y, minlength=NUM_CLASSES).tolist(),
+    }
 
     print("\nComputing class weights from training labels...")
     class_weights = compute_class_weights(train_ds.y).to(DEVICE)
@@ -125,10 +297,29 @@ def main():
         optimizer, mode="min", factor=0.5, patience=5
     )
 
+    log = {
+        "script": "train.py",
+        "label_mode": mode,
+        "seed": seed,
+        "args": vars(args),
+        "config": config_snapshot(),
+        "git": git_state(),
+        "device": str(DEVICE),
+        "torch_version": torch.__version__,
+        "manifest": manifest_info(args.data_dir),
+        "class_counts": class_counts,
+        "class_weights": class_weights.tolist(),
+        "num_params": num_params,
+        "checkpoint": ckpt_path,
+        "epochs": [],
+        "best_epoch": None,
+        "best_val_loss": None,
+    }
+
     best_val_loss = float("inf")
 
-    print(f"\nTraining for {NUM_EPOCHS} epochs...\n")
-    for epoch in range(1, NUM_EPOCHS + 1):
+    print(f"\nTraining for {args.epochs} epochs...\n")
+    for epoch in range(1, args.epochs + 1):
         start = time.time()
 
         train_loss, train_acc = run_epoch(
@@ -147,18 +338,29 @@ def main():
         improved = val_loss < best_val_loss
         if improved:
             best_val_loss = val_loss
-            torch.save(model.state_dict(), CHECKPOINT_PATH)
+            torch.save(model.state_dict(), ckpt_path)
+            log["best_epoch"] = epoch
+            log["best_val_loss"] = best_val_loss
+
+        log["epochs"].append({
+            "epoch": epoch,
+            "train_loss": train_loss, "train_acc": train_acc,
+            "val_loss": val_loss, "val_acc": val_acc,
+            "lr": current_lr, "seconds": elapsed, "saved": improved,
+        })
+        write_json(log_path, log)
 
         flag = " <- saved (best so far)" if improved else ""
         print(
-            f"Epoch {epoch:>2}/{NUM_EPOCHS} | "
+            f"Epoch {epoch:>2}/{args.epochs} | "
             f"train_loss={train_loss:.4f} train_acc={train_acc:.3f} | "
             f"val_loss={val_loss:.4f} val_acc={val_acc:.3f} | "
             f"lr={current_lr:.6f} | "
             f"{elapsed:.1f}s{flag}"
         )
 
-    print(f"\nDone. Best model saved to {CHECKPOINT_PATH} (val_loss={best_val_loss:.4f})")
+    print(f"\nDone. Best model (epoch {log['best_epoch']}) saved to {ckpt_path} (val_loss={best_val_loss:.4f})")
+    print(f"Run log: {log_path}")
 
 
 if __name__ == "__main__":

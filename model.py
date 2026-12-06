@@ -2,11 +2,11 @@
 CNN + Transformer model for limit order book price movement prediction.
 
 Architecture:
-    Input  (batch, seq_len=100, num_features=7)
+    Input  (batch, seq_len=SEQ_LEN, num_features=NUM_FEATURES)  (both from config.py)
     1D CNN block 1   : local patterns across feature dimension
     1D CNN block 2   : deeper compression
     Positional encoding
-    Transformer encoder : self-attention across the 100 timesteps
+    Transformer encoder : self-attention across the SEQ_LEN timesteps
     Global average pooling : collapse sequence to one vector
     Linear classification head
     Output (batch, 3)  : logits for {DOWN, FLAT, UP}
@@ -16,6 +16,8 @@ Architecture:
 import math
 import torch
 import torch.nn as nn
+
+from config import NUM_FEATURES, SEQ_LEN
 
 
 # Positional encoding 
@@ -56,7 +58,7 @@ class CNNBlock(nn.Module):
     A single 1D convolution block operating along the TIME dimension.
     Input/output shape: (batch, channels, seq_len)
 
-    Conv1d here treats each of the 7 features as a separate "channel" and
+    Conv1d here treats each input feature as a separate "channel" and
     slides a small window across time, picking up local temporal patterns
     (e.g. a sudden imbalance shift over 3-5 consecutive snapshots).
     """
@@ -83,7 +85,7 @@ class LOBTransformer(nn.Module):
     CNN + Transformer model for 3-class LOB price movement prediction.
 
     Args:
-        num_features:  number of input features per timestep (7 in our case)
+        num_features:  number of input features per timestep (config.NUM_FEATURES)
         cnn_channels:  output channels of the CNN blocks (acts as d_model for the transformer)
         num_heads:     number of attention heads in the transformer encoder
         num_layers:    number of stacked transformer encoder layers
@@ -94,7 +96,7 @@ class LOBTransformer(nn.Module):
 
     def __init__(
         self,
-        num_features: int = 6,
+        num_features: int = NUM_FEATURES,
         cnn_channels: int = 32,
         num_heads: int = 4,
         num_layers: int = 2,
@@ -129,7 +131,7 @@ class LOBTransformer(nn.Module):
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """
-        x: (batch, seq_len, num_features)  e.g. (32, 100, 7)
+        x: (batch, seq_len, num_features)  e.g. (32, SEQ_LEN, NUM_FEATURES)
         returns: (batch, num_classes)      raw logits, NOT softmax-ed
                  (use CrossEntropyLoss during training, softmax only at inference)
         """
@@ -159,8 +161,8 @@ class LOBTransformer(nn.Module):
 if __name__ == "__main__":
     model = LOBTransformer()
 
-    # fake batch: 8 sequences, 100 timesteps, 7 features
-    dummy_input = torch.randn(8, 100, 6)
+    # fake batch: 8 sequences, SEQ_LEN timesteps, NUM_FEATURES features
+    dummy_input = torch.randn(8, SEQ_LEN, NUM_FEATURES)
     logits = model(dummy_input)
 
     print(f"Input shape:     {dummy_input.shape}")

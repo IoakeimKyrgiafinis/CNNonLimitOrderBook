@@ -1,221 +1,458 @@
+"""
+Backtest of the model's UP/DOWN signals on the held-out test split.
+
+    python backtest.py --label-mode smoothed [--diagnose]
+
+Timing convention (row time, rows are the time-ordered entries of rows.npz):
+  * A sequence k has decision row d_k = end_row[k] (its last input row).
+  * The position is entered at row d_k + 1 at mid[d_k + 1]; the model's inputs
+    and the decision itself never see that row.
+  * Exit at the first LATER sequence j with the opposite signal and
+    d_j - d_k <= hold, at row d_j + 1; otherwise at row d_k + 1 + hold.
+  * A trade never crosses a segment boundary (stream outage): if the exit row
+    would leave the decision row's segment, the exit is cut to the segment's
+    last row; if that leaves no room (<= entry row) the trade is skipped.
+  * After a trade closes, the next one can only start from a sequence with
+    d > exit_row - 1 (the exit decision row): no overlapping positions.
+  * Fills are at mid (no spread paid); a fee of FEE_RATE per side is charged
+    for the net columns.
+
+Threshold selection uses the VAL split only (hold = HOLD_PERIODS[0], highest
+mean gross return per trade among thresholds with >= MIN_TRADES_FOR_SELECTION
+trades). TEST is then evaluated with that threshold, and at 0.8 for continuity
+with earlier reports.
+
+run_engine() is a pure numpy function (no torch import at module level).
+"""
+
+import argparse
+import os
+
 import numpy as np
-import torch
-from torch.utils.data import DataLoader
 
-from model import LOBTransformer
-from train import LOBDataset, DATA_DIR, BATCH_SIZE, CHECKPOINT_PATH, DEVICE
-
-
-CONFIDENCE_THRESHOLD = 0.8    # direction confidence
-MAX_HOLD_PERIOD      = 400    # seconds at 10 Hz
-FEE_RATE             = 0.001  # 0.1% per side (Binance taker)
+from config import (
+    DATA_DIR, MODELS_DIR, RUNS_DIR, SEEDS, LABEL_MODES, DEFAULT_LABEL_MODE, K_WINDOW,
+    FEE_RATE, FEE_TIERS_BP, CONFIDENCE_GRID, MIN_TRADES_FOR_SELECTION, HOLD_PERIODS,
+)
 
 CLASS_NAMES = ["DOWN", "FLAT", "UP"]
+LEGACY_THRESHOLD = 0.8      # reported next to the selected threshold for continuity
+
+BOOTSTRAP_BLOCK = 20        # consecutive trades per block
+BOOTSTRAP_RESAMPLES = 2000
+BOOTSTRAP_SEED = 0
+
+EXIT_SIGNAL, EXIT_FORCED, EXIT_CUT = 0, 1, 2
 
 
-# 1. Inference
+# 1. Signals
 
-def get_outputs(model, loader):
-    """Return (probs) for entire dataset."""
-    model.eval()
-    all_probs = []
-
-    with torch.no_grad():
-        for X_batch, _ in loader:
-            X_batch = X_batch.to(DEVICE)
-            logits = model(X_batch)
-            probs = torch.softmax(logits, dim=1).cpu().numpy()
-            all_probs.append(probs)
-
-    return np.concatenate(all_probs, axis=0)
-
-
-def get_mid_prices(X):
-    return X[:, -1, 0]   # last timestep, feature 0 = mid_price
-
-
-# 2. Signal Generation
-
-def generate_signals(probs):
-    """
-    Direction‑only signals for K = 400.
-
-    Trade only when:
-      - Direction confidence >= CONFIDENCE_THRESHOLD
-      - Class is UP or DOWN (ignore FLAT)
-    """
+def generate_signals(probs: np.ndarray, threshold: float) -> np.ndarray:
+    """+1 (long) if UP and max prob >= threshold, -1 (short) if DOWN and max prob >= threshold, else 0."""
     max_probs = probs.max(axis=1)
-    predicted_class = probs.argmax(axis=1)
-
+    predicted = probs.argmax(axis=1)
+    confident = max_probs >= threshold
     signals = np.zeros(len(probs), dtype=np.int64)
-
-    confident = max_probs >= CONFIDENCE_THRESHOLD
-
-    long_cond  = confident & (predicted_class == 2)  # UP
-    short_cond = confident & (predicted_class == 0)  # DOWN
-
-    signals[long_cond]  =  1
-    signals[short_cond] = -1
-
+    signals[confident & (predicted == 2)] = 1
+    signals[confident & (predicted == 0)] = -1
     return signals
 
 
-# 3. Backtest Engine (lookahead‑safe)
+# 2. Engine (pure function)
 
-def run_backtest(signals, mid_prices):
-    n = len(signals)
-    trade_returns = []
-    trade_gross_returns = []
-    trade_directions = []
-    trade_hold_lengths = []
+def segment_run_ends(segment_id: np.ndarray) -> np.ndarray:
+    """Last row index of every maximal run of equal segment_id (sorted ascending)."""
+    n = len(segment_id)
+    change = np.flatnonzero(segment_id[1:] != segment_id[:-1])
+    return np.concatenate([change, [n - 1]]).astype(np.int64)
 
-    i = 0
-    while i < n - MAX_HOLD_PERIOD - 2:
 
-        if signals[i] != 0:
-            direction = signals[i]
-            opposite  = -direction
+def run_engine(signals, end_row, mid, segment_id, hold: int) -> dict:
+    """
+    signals    int array (n,) in {-1, 0, +1}, one per sequence
+    end_row    int array (n,), strictly increasing decision rows (indices into mid)
+    mid        float array (N,) mid prices, row-time ordered
+    segment_id int array (N,), -1 = unknown (such decision rows are skipped)
+    hold       maximum holding time in rows
 
-            entry_price = mid_prices[i + 1]  # avoid lookahead bias
+    Returns a dict of equal-length arrays (decision_row, entry_row, exit_row, direction,
+    gross_return, exit_reason) plus counters skipped_boundary / skipped_no_room.
+    """
+    signals = np.asarray(signals)
+    end_row = np.asarray(end_row, dtype=np.int64)
+    mid = np.asarray(mid, dtype=np.float64)
+    segment_id = np.asarray(segment_id)
+    if len(signals) != len(end_row):
+        raise ValueError("signals and end_row must have the same length")
+    if len(end_row) > 1 and not np.all(np.diff(end_row) > 0):
+        raise ValueError("end_row must be strictly increasing")
+    n_rows = len(mid)
+    if len(end_row) and (end_row.min() < 0 or end_row.max() >= n_rows):
+        raise ValueError("end_row out of range of mid")
 
-            exit_idx = None
-            for j in range(i + 1, min(i + 1 + MAX_HOLD_PERIOD, n - 2)):
-                if signals[j] == opposite:
-                    exit_idx = j
-                    break
+    run_ends = segment_run_ends(segment_id)
+    cand = np.flatnonzero(signals != 0)
+    cand_d = end_row[cand]
+    cand_s = signals[cand].astype(np.int64)
 
-            if exit_idx is None:
-                exit_idx = min(i + MAX_HOLD_PERIOD, n - 2)
+    dec, ent, ext, dirs, reasons = [], [], [], [], []
+    skipped_boundary = 0
+    skipped_no_room = 0
 
-            exit_price = mid_prices[exit_idx + 1]
-            hold_length = exit_idx - i
+    p = 0
+    while p < len(cand):
+        d = int(cand_d[p])
+        s = int(cand_s[p])
+        entry = d + 1
+        seg_end = int(run_ends[np.searchsorted(run_ends, d)])
 
-            if direction == 1:
-                raw_return = (exit_price - entry_price) / entry_price
-            else:
-                raw_return = (entry_price - exit_price) / entry_price
+        if segment_id[d] < 0 or entry > seg_end:
+            skipped_boundary += 1
+            p += 1
+            continue
 
-            fee = FEE_RATE * 2
-            net_return = raw_return - fee
-
-            trade_returns.append(net_return)
-            trade_gross_returns.append(raw_return)
-            trade_directions.append(direction)
-            trade_hold_lengths.append(hold_length)
-
-            i = exit_idx
+        # first later sequence with the opposite signal inside the hold window and the segment
+        hi = int(np.searchsorted(cand_d, min(d + hold, seg_end), side="right"))
+        hits = np.flatnonzero(cand_s[p + 1:hi] == -s)
+        if hits.size:
+            exit_row = int(cand_d[p + 1 + hits[0]]) + 1
+            reason = EXIT_SIGNAL
         else:
-            i += 1
+            exit_row = d + 1 + hold
+            reason = EXIT_FORCED
 
-    return (
-        np.array(trade_returns),
-        np.array(trade_gross_returns),
-        np.array(trade_directions),
-        np.array(trade_hold_lengths),
-    )
+        if exit_row > seg_end:
+            exit_row = seg_end
+            reason = EXIT_CUT
+        if exit_row <= entry:
+            skipped_no_room += 1
+            p += 1
+            continue
 
+        assert entry > d and exit_row > entry
+        assert segment_id[d] == segment_id[entry] == segment_id[exit_row]
 
-# 4. Metrics
+        dec.append(d)
+        ent.append(entry)
+        ext.append(exit_row)
+        dirs.append(s)
+        reasons.append(reason)
 
-def compute_metrics(trade_returns, trade_gross_returns, trade_directions, trade_hold_lengths):
-    n_trades = len(trade_returns)
+        # next trade: first sequence with decision row > exit_row - 1
+        p = int(np.searchsorted(cand_d, exit_row, side="left"))
 
-    if n_trades == 0:
-        print("No trades triggered at this confidence threshold.")
-        return
+    dec = np.array(dec, dtype=np.int64)
+    ent = np.array(ent, dtype=np.int64)
+    ext = np.array(ext, dtype=np.int64)
+    dirs = np.array(dirs, dtype=np.int64)
+    reasons = np.array(reasons, dtype=np.int64)
+    gross = dirs * (mid[ext] - mid[ent]) / mid[ent] if len(dec) else np.zeros(0)
 
-    total_return = trade_returns.sum()
-    avg_return = trade_returns.mean()
-    win_rate = (trade_returns > 0).mean()
-
-    gross_total = trade_gross_returns.sum()
-    gross_avg = trade_gross_returns.mean()
-    gross_win_rate = (trade_gross_returns > 0).mean()
-
-    std_return = trade_returns.std()
-    sharpe = avg_return / std_return if std_return > 0 else 0.0
-
-    cumulative = np.cumsum(trade_returns)
-    running_max = np.maximum.accumulate(cumulative)
-    max_drawdown = (cumulative - running_max).min()
-
-    n_long = (trade_directions == 1).sum()
-    n_short = (trade_directions == -1).sum()
-
-    print("\n--- Backtest results ---")
-    print(f"Confidence threshold : {CONFIDENCE_THRESHOLD}")
-    
-    print(f"Trades taken         : {n_trades:,} (LONG={n_long:,}, SHORT={n_short:,})")
-    print(f"Avg hold length      : {trade_hold_lengths.mean():.1f} snapshots")
-    print(f"Forced exits         : {(trade_hold_lengths == MAX_HOLD_PERIOD).sum():,}")
-    print()
-    print(f"{'':20}{'GROSS':>15}{'NET':>15}")
-    print(f"{'Win rate':<20}{gross_win_rate:>14.1%}{win_rate:>15.1%}")
-    print(f"{'Total return':<20}{gross_total:>14.4%}{total_return:>15.4%}")
-    print(f"{'Avg/trade':<20}{gross_avg:>14.4%}{avg_return:>15.4%}")
-    print()
-    print(f"Sharpe ratio         : {sharpe:.3f}")
-    print(f"Max drawdown         : {max_drawdown:.4%}")
+    if len(dec) > 1:
+        assert np.all(ent[1:] > ext[:-1]), "overlapping trades"
 
     return {
-        "n_trades": n_trades,
-        "win_rate": win_rate,
-        "total_return": total_return,
-        "avg_return": avg_return,
-        "sharpe": sharpe,
-        "max_drawdown": max_drawdown,
-        "cumulative": cumulative,
+        "decision_row": dec, "entry_row": ent, "exit_row": ext, "direction": dirs,
+        "gross_return": gross, "exit_reason": reasons,
+        "skipped_boundary": skipped_boundary, "skipped_no_room": skipped_no_room,
     }
 
 
-# 5. Entry point
+# 3. Statistics
 
-def main():
-    print(f"Device: {DEVICE}")
-    print(f"Loading checkpoint: {CHECKPOINT_PATH}")
-
-    model = LOBTransformer().to(DEVICE)
-    model.load_state_dict(torch.load(CHECKPOINT_PATH, map_location=DEVICE))
-
-    print("Loading TEST set...")
-    test_ds = LOBDataset("test")
-    test_loader = DataLoader(test_ds, batch_size=BATCH_SIZE, shuffle=False)
-
-    print(f"Running inference on {len(test_ds):,} sequences...")
-    probs = get_outputs(model, test_loader)
-    all_mid_prices = get_mid_prices_from_db()
-    n_total = len(all_mid_prices)
-    test_start = int(n_total * 0.85)
-    mid_prices = all_mid_prices[test_start:]
-
-    print("Generating signals...")
-    signals = generate_signals(probs)
-
-    print(f"Signals: LONG={(signals==1).sum():,} | SHORT={(signals==-1).sum():,} | FLAT={(signals==0).sum():,}")
-
-    print("\nRunning backtest...")
-    trade_returns, trade_gross_returns, trade_directions, trade_hold_lengths = run_backtest(signals, mid_prices)
-
-    compute_metrics(trade_returns, trade_gross_returns, trade_directions, trade_hold_lengths)
+def block_bootstrap_ci(x: np.ndarray, block: int = BOOTSTRAP_BLOCK,
+                       n_resamples: int = BOOTSTRAP_RESAMPLES, seed: int = BOOTSTRAP_SEED,
+                       level: float = 0.95):
+    """
+    Moving-block bootstrap CI of the mean. Blocks are `block` consecutive trades;
+    ceil(n / block) random blocks are drawn per resample and their mean is taken.
+    """
+    n = len(x)
+    if n == 0:
+        return (float("nan"), float("nan"))
+    block = min(block, n)
+    n_blocks = -(-n // block)
+    rng = np.random.default_rng(seed)
+    starts = rng.integers(0, n - block + 1, size=(n_resamples, n_blocks))
+    cs = np.concatenate([[0.0], np.cumsum(x, dtype=np.float64)])
+    means = (cs[starts + block] - cs[starts]).sum(axis=1) / (n_blocks * block)
+    alpha = (1.0 - level) / 2.0
+    lo, hi = np.quantile(means, [alpha, 1.0 - alpha])
+    return (float(lo), float(hi))
 
 
-def get_mid_prices_from_db():
-    import psycopg2
-    from config import DB_CONFIG, SYMBOL
-    conn = psycopg2.connect(**DB_CONFIG)
-    with conn.cursor() as cur:
-        cur.execute("""
-            SELECT f.mid_price
-            FROM lob_features f
-            JOIN lob_labels l ON l.snapshot_id = f.snapshot_id
-            WHERE f.symbol = %s
-              AND l.label IS NOT NULL
-              AND f.mid_return IS NOT NULL
-            ORDER BY f.exchange_ts
-        """, (SYMBOL,))
-        prices = np.array([row[0] for row in cur.fetchall()], dtype=np.float32)
-    conn.close()
-    return prices
+def trade_stats(res: dict) -> dict:
+    """Summary of one engine run. Returns are in bp (1e-4) unless noted."""
+    g = res["gross_return"]
+    n = len(g)
+    out = {
+        "n_trades": int(n),
+        "skipped_boundary": int(res["skipped_boundary"]),
+        "skipped_no_room": int(res["skipped_no_room"]),
+    }
+    if n == 0:
+        return out
+
+    reasons = res["exit_reason"]
+    hold_rows = res["exit_row"] - res["entry_row"]
+    gbp = g * 1e4
+    mean = float(gbp.mean())
+    std = float(gbp.std(ddof=1)) if n > 1 else float("nan")
+    cum = np.cumsum(gbp)
+    drawdown = float((cum - np.maximum.accumulate(cum)).min())
+    lo, hi = block_bootstrap_ci(gbp)
+
+    out.update({
+        "n_long": int((res["direction"] == 1).sum()),
+        "n_short": int((res["direction"] == -1).sum()),
+        "avg_hold_rows": float(hold_rows.mean()),
+        "forced_exits": int((reasons == EXIT_FORCED).sum()),
+        "signal_exits": int((reasons == EXIT_SIGNAL).sum()),
+        "segment_cut_exits": int((reasons == EXIT_CUT).sum()),
+        "gross_win_rate": float((g > 0).mean()),
+        "gross_mean_bp": mean,
+        "gross_total_bp": float(gbp.sum()),
+        "per_trade_std_bp": std,
+        "per_trade_mean_over_std": mean / std if std and std > 0 else float("nan"),
+        "cumsum_drawdown_bp": drawdown,
+        "gross_mean_ci95_bp": [lo * 1.0, hi * 1.0],
+        "t_stat": mean / (std / np.sqrt(n)) if std and std > 0 else float("nan"),
+        "break_even_fee_bp_per_side": mean / 2.0,
+        "net_mean_bp_by_tier": {name: mean - 2.0 * fee for name, fee in FEE_TIERS_BP.items()},
+        "net_mean_bp_fee_rate": mean - 2.0 * FEE_RATE * 1e4,
+        "net_total_bp_fee_rate": float(gbp.sum() - 2.0 * FEE_RATE * 1e4 * n),
+        "net_win_rate_fee_rate": float((g - 2.0 * FEE_RATE > 0).mean()),
+    })
+    return out
+
+
+def select_threshold(val_grid: dict):
+    """
+    val_grid: {threshold: trade_stats on val at hold = HOLD_PERIODS[0]}.
+    Highest mean gross return per trade among thresholds with >= MIN_TRADES_FOR_SELECTION
+    trades (ties -> lower threshold). If none qualify: lowest threshold.
+    Returns (threshold, qualified: bool).
+    """
+    qualified = [t for t, s in val_grid.items() if s["n_trades"] >= MIN_TRADES_FOR_SELECTION]
+    if not qualified:
+        return min(val_grid), False
+    best = max(sorted(qualified), key=lambda t: val_grid[t]["gross_mean_bp"])
+    return best, True
+
+
+# 4. Diagnostics
+
+def forward_returns(mid, segment_id, decision_rows, k: int):
+    """
+    Forward mid return from each decision row d to d + k, only where d + k lies in the same
+    segment. Returns (returns for the valid rows, boolean mask over decision_rows).
+    """
+    d = np.asarray(decision_rows, dtype=np.int64)
+    run_ends = segment_run_ends(np.asarray(segment_id))
+    seg_end = run_ends[np.searchsorted(run_ends, d)]
+    valid = (d + k <= seg_end) & (np.asarray(segment_id)[d] >= 0)
+    dv = d[valid]
+    return (mid[dv + k] - mid[dv]) / mid[dv], valid
+
+
+def diagnose_classes(mid, segment_id, end_row, classes, k: int = K_WINDOW) -> dict:
+    """For UP (2) / DOWN (0) entries of `classes`: mean forward return (bp) and share with the right sign."""
+    out = {}
+    for cls, name, sign in ((2, "UP", 1), (0, "DOWN", -1)):
+        idx = np.flatnonzero(classes == cls)
+        r, _ = forward_returns(mid, segment_id, end_row[idx], k)
+        out[name] = {
+            "n": int(len(r)),
+            "mean_forward_return_bp": float(r.mean() * 1e4) if len(r) else float("nan"),
+            "share_right_sign": float((sign * r > 0).mean()) if len(r) else float("nan"),
+        }
+    return out
+
+
+# 5. Per-seed backtest from probabilities
+
+def backtest_from_probs(probs_val, end_val, probs_test, end_test, mid, segment_id) -> dict:
+    hold0 = HOLD_PERIODS[0]
+    val_grid = {}
+    for thr in CONFIDENCE_GRID:
+        res = run_engine(generate_signals(probs_val, thr), end_val, mid, segment_id, hold0)
+        val_grid[thr] = trade_stats(res)
+    thr_sel, qualified = select_threshold(val_grid)
+
+    def test_at(thr):
+        sig = generate_signals(probs_test, thr)
+        return {int(h): trade_stats(run_engine(sig, end_test, mid, segment_id, h)) for h in HOLD_PERIODS}
+
+    return {
+        "val_grid_hold": int(hold0),
+        "val_grid": {str(t): s for t, s in val_grid.items()},
+        "selected_threshold": float(thr_sel),
+        "selection_qualified": bool(qualified),
+        "test_selected": test_at(thr_sel),
+        f"test_legacy_{LEGACY_THRESHOLD}": test_at(LEGACY_THRESHOLD),
+    }
+
+
+# 6. Reporting
+
+def _fmt(x, spec=".2f"):
+    return "   n/a" if x is None or (isinstance(x, float) and np.isnan(x)) else format(x, spec)
+
+
+def print_test_table(title: str, by_hold: dict):
+    print(f"\n{title}")
+    cols = ["hold", "trades", "L/S", "avgHold", "forced", "cut", "skip", "win%", "gross bp", "total bp",
+            "std bp", "cumDD bp", "CI95 bp", "t", "BE fee bp"]
+    print(" ".join(f"{c:>10}" for c in cols))
+    for h, s in by_hold.items():
+        skip = s["skipped_boundary"] + s["skipped_no_room"]
+        if s["n_trades"] == 0:
+            print(f"{h:>10} {0:>10} (no trades; skipped={skip})")
+            continue
+        ci = s["gross_mean_ci95_bp"]
+        vals = [h, s["n_trades"], f"{s['n_long']}/{s['n_short']}", _fmt(s["avg_hold_rows"], ".1f"),
+                s["forced_exits"], s["segment_cut_exits"], skip, _fmt(100 * s["gross_win_rate"], ".1f"),
+                _fmt(s["gross_mean_bp"]), _fmt(s["gross_total_bp"], ".1f"), _fmt(s["per_trade_std_bp"]),
+                _fmt(s["cumsum_drawdown_bp"], ".1f"), f"[{ci[0]:.2f},{ci[1]:.2f}]",
+                _fmt(s["t_stat"]), _fmt(s["break_even_fee_bp_per_side"])]
+        print(" ".join(f"{str(v):>10}" for v in vals))
+    print("  net mean bp/trade by fee tier (per side bp): " + "; ".join(
+        f"hold {h}: " + ", ".join(f"{k}({FEE_TIERS_BP[k]:g})={_fmt(v)}" for k, v in s["net_mean_bp_by_tier"].items())
+        for h, s in by_hold.items() if s["n_trades"] > 0))
+
+
+def mean_std(values):
+    v = np.array([x for x in values if x is not None and not np.isnan(x)], dtype=np.float64)
+    if len(v) == 0:
+        return {"mean": float("nan"), "std": float("nan"), "n": 0}
+    return {"mean": float(v.mean()), "std": float(v.std(ddof=1)) if len(v) > 1 else 0.0, "n": int(len(v))}
+
+
+AGG_KEYS = ["n_trades", "gross_mean_bp", "gross_win_rate", "break_even_fee_bp_per_side"]
+
+
+def aggregate(per_seed: dict, key: str) -> dict:
+    """mean/std across seeds for the key test numbers, per hold. key = 'test_selected' or 'test_legacy_0.8'."""
+    out = {}
+    for h in HOLD_PERIODS:
+        stats = [r[key][int(h)] for r in per_seed.values()]
+        out[str(h)] = {m: mean_std([s.get(m, float("nan")) for s in stats]) for m in AGG_KEYS}
+    return out
+
+
+def print_aggregate(title: str, agg: dict, thresholds):
+    print(f"\n{title}  (mean +- sample std across seeds; thresholds per seed: {thresholds})")
+    print(f"{'hold':>6} {'trades':>16} {'gross bp/trade':>18} {'gross win%':>16} {'BE fee bp/side':>18}")
+    for h, a in agg.items():
+        def f(m, scale=1.0, spec=".2f"):
+            return f"{_fmt(m['mean'] * scale, spec)} +- {_fmt(m['std'] * scale, spec)}"
+        print(f"{h:>6} {f(a['n_trades'], 1.0, '.0f'):>16} {f(a['gross_mean_bp']):>18} "
+              f"{f(a['gross_win_rate'], 100, '.1f'):>16} {f(a['break_even_fee_bp_per_side']):>18}")
+
+
+# 7. Entry point
+
+def parse_args(argv=None):
+    p = argparse.ArgumentParser(description="Backtest model signals on test (threshold chosen on val).")
+    p.add_argument("--label-mode", choices=list(LABEL_MODES), default=DEFAULT_LABEL_MODE)
+    p.add_argument("--seeds", type=int, nargs="+", default=list(SEEDS))
+    p.add_argument("--data-dir", default=DATA_DIR)
+    p.add_argument("--models-dir", default=MODELS_DIR)
+    p.add_argument("--runs-dir", default=RUNS_DIR)
+    p.add_argument("--out", default=None, help="JSON output path (default RUNS_DIR/backtest_{mode}.json)")
+    p.add_argument("--diagnose", action="store_true",
+                   help="forward-return check of UP/DOWN predictions and true labels on test")
+    return p.parse_args(argv)
+
+
+def main(argv=None):
+    import train as T   # imports torch; kept out of module level so run_engine is torch-free
+
+    args = parse_args(argv)
+    mode = args.label_mode
+    out_path = args.out or os.path.join(args.runs_dir, f"backtest_{mode}.json")
+
+    print(f"Device: {T.DEVICE} | label mode: {mode} | seeds: {args.seeds}")
+    rows = T.load_rows(args.data_dir)
+    mid = rows["mid_price"].astype(np.float64)
+    seg = rows["segment_id"]
+    X_val, end_val = T.load_inputs(args.data_dir, "val"), T.load_end_rows(args.data_dir, "val")
+    X_test, end_test = T.load_inputs(args.data_dir, "test"), T.load_end_rows(args.data_dir, "test")
+    print(f"val: {len(end_val):,} sequences | test: {len(end_test):,} sequences | rows: {len(mid):,}")
+
+    results = {
+        "script": "backtest.py", "label_mode": mode, "seeds": args.seeds, "args": vars(args),
+        "git": T.git_state(), "manifest": T.manifest_info(args.data_dir),
+        "fill": "mid", "fee_rate_per_side": FEE_RATE, "fee_tiers_bp": FEE_TIERS_BP,
+        "bootstrap": {"block": BOOTSTRAP_BLOCK, "resamples": BOOTSTRAP_RESAMPLES, "seed": BOOTSTRAP_SEED},
+        "per_seed": {},
+    }
+    legacy_key = f"test_legacy_{LEGACY_THRESHOLD}"
+
+    probs_test_by_seed = {}
+    for seed in args.seeds:
+        model = T.load_model(T.checkpoint_path(args.models_dir, mode, seed))
+        probs_val = T.predict_probs(model, X_val)
+        probs_test = T.predict_probs(model, X_test)
+        probs_test_by_seed[seed] = probs_test
+
+        r = backtest_from_probs(probs_val, end_val, probs_test, end_test, mid, seg)
+        results["per_seed"][str(seed)] = r
+
+        print(f"\n########## seed {seed} ##########")
+        print(f"VAL threshold selection (hold {r['val_grid_hold']}, gross mean bp/trade, trades):")
+        for t, s in r["val_grid"].items():
+            gm = s.get("gross_mean_bp")
+            print(f"  thr {t:>5}: trades={s['n_trades']:>7,}  gross_mean_bp={_fmt(gm) if gm is not None else 'n/a'}")
+        if r["selection_qualified"]:
+            print(f"  -> selected threshold {r['selected_threshold']}")
+        else:
+            print(f"  -> no threshold reached {MIN_TRADES_FOR_SELECTION} trades on val; "
+                  f"falling back to the lowest threshold {r['selected_threshold']}")
+        print_test_table(f"TEST at selected threshold {r['selected_threshold']}", r["test_selected"])
+        print_test_table(f"TEST at {LEGACY_THRESHOLD} (legacy threshold, for continuity - NOT selected on val)",
+                         r[legacy_key])
+
+    per_seed = results["per_seed"]
+    thr_per_seed = [r["selected_threshold"] for r in per_seed.values()]
+    results["aggregate"] = {
+        "selected_threshold": mean_std(thr_per_seed),
+        "test_selected": aggregate(per_seed, "test_selected"),
+        legacy_key: aggregate(per_seed, legacy_key),
+    }
+    print("\n########## across seeds ##########")
+    print(f"selected threshold: {_fmt(results['aggregate']['selected_threshold']['mean'], '.3f')} "
+          f"+- {_fmt(results['aggregate']['selected_threshold']['std'], '.3f')}")
+    print_aggregate("TEST at per-seed selected threshold", results["aggregate"]["test_selected"], thr_per_seed)
+    print_aggregate(f"TEST at {LEGACY_THRESHOLD} (legacy)", results["aggregate"][legacy_key], [LEGACY_THRESHOLD])
+
+    if args.diagnose:
+        y_test = T.load_labels(args.data_dir, "test", mode)
+        diag = {"horizon_rows": K_WINDOW, "true_labels": diagnose_classes(mid, seg, end_test, y_test),
+                "per_seed": {}}
+        print(f"\n--- Diagnose: forward mid return d -> d+{K_WINDOW} (same segment only) ---")
+        for seed, probs in probs_test_by_seed.items():
+            pred = probs.argmax(axis=1)
+            thr = per_seed[str(seed)]["selected_threshold"]
+            confident = np.where(probs.max(axis=1) >= thr, pred, 1)   # 1 = FLAT = ignored
+            diag["per_seed"][str(seed)] = {
+                "all_predictions": diagnose_classes(mid, seg, end_test, pred),
+                f"confident_ge_{thr}": diagnose_classes(mid, seg, end_test, confident),
+            }
+            for label, d in diag["per_seed"][str(seed)].items():
+                for name in ("UP", "DOWN"):
+                    s = d[name]
+                    print(f"seed {seed} {label:<22} {name:<4} n={s['n']:>8,}  mean fwd return = "
+                          f"{_fmt(s['mean_forward_return_bp'])} bp  right sign = {_fmt(100 * s['share_right_sign'], '.1f')}%")
+        for name in ("UP", "DOWN"):
+            s = diag["true_labels"][name]
+            print(f"TRUE LABEL {name:<4} n={s['n']:>8,}  mean fwd return = {_fmt(s['mean_forward_return_bp'])} bp  "
+                  f"right sign = {_fmt(100 * s['share_right_sign'], '.1f')}%  (sanity: UP positive, DOWN negative)")
+        results["diagnose"] = diag
+
+    T.write_json(out_path, results)
+    print(f"\nWrote {out_path}")
+
 
 if __name__ == "__main__":
     main()

@@ -1,107 +1,190 @@
 """
+Evaluates the saved checkpoints (one per seed) on a split, next to baselines.
 
-Loads the best saved model checkpoint and evaluates it properly on
-the validation set: confusion matrix + per-class precision/recall/f1.
+    python evaluate.py --label-mode smoothed --split test
 
+Per seed: accuracy, confusion matrix (rows = true), per-class precision/recall/F1,
+prediction distribution. Then mean +- std of accuracy across seeds, and three
+baselines on the same split:
+  (a) majority class of the TRAIN labels
+  (b) no-model rule on the decision row: r = (mid - past_avg_mid) / past_avg_mid,
+      UP if r > LABEL_THRESHOLD, DOWN if r < -LABEL_THRESHOLD, else FLAT
+  (c) multinomial logistic regression on the last row's features of each sequence,
+      fit on (a subsample of) train
+
+Writes RUNS_DIR/eval_{mode}_{split}.json (or --out).
 """
 
+import argparse
+import os
+
 import numpy as np
-import torch
-from torch.utils.data import DataLoader
 
-from model import LOBTransformer
-from train import LOBDataset, DATA_DIR, BATCH_SIZE, CHECKPOINT_PATH, DEVICE
+from config import (
+    DATA_DIR, MODELS_DIR, RUNS_DIR, SEEDS, LABEL_MODES, DEFAULT_LABEL_MODE, LABEL_THRESHOLD,
+)
+import train as T
+from train import CLASS_NAMES, NUM_CLASSES
 
-
-CLASS_NAMES = ["DOWN", "FLAT", "UP"]
-
-
-def get_predictions(model, loader):
-    """Run the model over a full loader, return (all_preds, all_labels) as numpy arrays."""
-    model.eval()
-    all_preds = []
-    all_labels = []
-
-    with torch.no_grad():
-        for X_batch, y_batch in loader:
-            X_batch = X_batch.to(DEVICE)
-            logits = model(X_batch)
-            preds = logits.argmax(dim=1).cpu().numpy()
-
-            all_preds.append(preds)
-            all_labels.append(y_batch.numpy())
-
-    return np.concatenate(all_preds), np.concatenate(all_labels)
+LR_MAX_TRAIN = 200_000   # at most this many train sequences for the logistic regression
+LR_SUBSAMPLE_SEED = 0
 
 
-def confusion_matrix(preds: np.ndarray, labels: np.ndarray, num_classes: int = 3) -> np.ndarray:
-    """
-    Build a num_classes x num_classes confusion matrix.
-    Rows = true label, columns = predicted label.
-    cm[i, j] = number of samples with true label i predicted as j.
-    """
-    cm = np.zeros((num_classes, num_classes), dtype=np.int64)
-    for true, pred in zip(labels, preds):
-        cm[true, pred] += 1
-    return cm
+# Metrics
+
+def confusion_matrix(preds: np.ndarray, labels: np.ndarray, num_classes: int = NUM_CLASSES) -> np.ndarray:
+    """Rows = true label, columns = predicted label."""
+    idx = labels.astype(np.int64) * num_classes + preds.astype(np.int64)
+    return np.bincount(idx, minlength=num_classes * num_classes).reshape(num_classes, num_classes)
 
 
-def print_confusion_matrix(cm: np.ndarray):
-    print("\n--- Confusion matrix (rows=true, cols=predicted) ---")
-    header = "        " + "".join(f"{name:>10}" for name in CLASS_NAMES)
-    print(header)
+def per_class_metrics(cm: np.ndarray) -> list:
+    out = []
     for i, name in enumerate(CLASS_NAMES):
-        row = "".join(f"{cm[i, j]:>10,}" for j in range(len(CLASS_NAMES)))
-        print(f"{name:>8}{row}")
-
-
-def print_per_class_metrics(cm: np.ndarray):
-    print("\n--- Per-class metrics ---")
-    print(f"{'class':<8}{'precision':>12}{'recall':>12}{'f1':>12}{'support':>12}")
-
-    for i, name in enumerate(CLASS_NAMES):
-        tp = cm[i, i]
-        fp = cm[:, i].sum() - tp
-        fn = cm[i, :].sum() - tp
-        support = cm[i, :].sum()
-
+        tp = int(cm[i, i])
+        fp = int(cm[:, i].sum()) - tp
+        fn = int(cm[i, :].sum()) - tp
         precision = tp / (tp + fp) if (tp + fp) > 0 else 0.0
-        recall    = tp / (tp + fn) if (tp + fn) > 0 else 0.0
-        f1        = 2 * precision * recall / (precision + recall) if (precision + recall) > 0 else 0.0
-
-        print(f"{name:<8}{precision:>12.3f}{recall:>12.3f}{f1:>12.3f}{support:>12,}")
-
-
-def print_prediction_distribution(preds: np.ndarray):
-    print("\n--- What the model actually predicted (all val samples) ---")
-    counts = np.bincount(preds, minlength=3)
-    pct = counts / counts.sum() * 100
-    for i, name in enumerate(CLASS_NAMES):
-        bar = "#" * int(pct[i] / 2)
-        print(f"  {name:<6} predicted {counts[i]:>7,} times ({pct[i]:>5.1f}%)  {bar}")
+        recall = tp / (tp + fn) if (tp + fn) > 0 else 0.0
+        f1 = 2 * precision * recall / (precision + recall) if (precision + recall) > 0 else 0.0
+        out.append({"class": name, "precision": precision, "recall": recall, "f1": f1,
+                    "support": int(cm[i, :].sum())})
+    return out
 
 
-def main():
-    print(f"Device: {DEVICE}")
-    print(f"Loading checkpoint: {CHECKPOINT_PATH}")
-
-    model = LOBTransformer().to(DEVICE)
-    model.load_state_dict(torch.load(CHECKPOINT_PATH, map_location=DEVICE))
-
-    print("Loading validation set...")
-    val_ds = LOBDataset("val")
-    val_loader = DataLoader(val_ds, batch_size=BATCH_SIZE, shuffle=False)
-
-    print(f"Running inference on {len(val_ds):,} validation sequences...")
-    preds, labels = get_predictions(model, val_loader)
-
-    overall_acc = (preds == labels).mean()
-    print(f"\nOverall accuracy: {overall_acc:.3f}")
-
+def summarize(preds: np.ndarray, labels: np.ndarray) -> dict:
     cm = confusion_matrix(preds, labels)
-    print_confusion_matrix(cm)
-    print_per_class_metrics(cm)
-    print_prediction_distribution(preds)
+    counts = np.bincount(preds, minlength=NUM_CLASSES)
+    return {
+        "accuracy": float((preds == labels).mean()),
+        "confusion_matrix": cm.tolist(),
+        "per_class": per_class_metrics(cm),
+        "pred_distribution": (counts / max(counts.sum(), 1)).tolist(),
+    }
+
+
+def print_summary(title: str, s: dict):
+    print(f"\n=== {title} ===")
+    print(f"accuracy: {s['accuracy']:.4f}")
+    print("confusion matrix (rows=true, cols=predicted)")
+    print("        " + "".join(f"{n:>10}" for n in CLASS_NAMES))
+    for i, name in enumerate(CLASS_NAMES):
+        print(f"{name:>8}" + "".join(f"{v:>10,}" for v in s["confusion_matrix"][i]))
+    print(f"{'class':<8}{'precision':>12}{'recall':>12}{'f1':>12}{'support':>12}")
+    for m in s["per_class"]:
+        print(f"{m['class']:<8}{m['precision']:>12.3f}{m['recall']:>12.3f}{m['f1']:>12.3f}{m['support']:>12,}")
+    dist = s["pred_distribution"]
+    print("predicted share: " + "  ".join(f"{n}={dist[i]:.1%}" for i, n in enumerate(CLASS_NAMES)))
+
+
+# Baselines
+
+def baseline_majority(y_train: np.ndarray, n: int) -> np.ndarray:
+    return np.full(n, int(np.bincount(y_train, minlength=NUM_CLASSES).argmax()), dtype=np.int64)
+
+
+def baseline_rule(mid: np.ndarray, past_avg: np.ndarray, end_row: np.ndarray) -> np.ndarray:
+    """mid / past_avg at the decision row; NaN past_avg compares False both ways -> FLAT."""
+    m = mid[end_row]
+    pa = past_avg[end_row]
+    with np.errstate(invalid="ignore", divide="ignore"):
+        r = (m - pa) / pa
+        preds = np.ones(len(end_row), dtype=np.int64)
+        preds[r > LABEL_THRESHOLD] = 2
+        preds[r < -LABEL_THRESHOLD] = 0
+    return preds
+
+
+def baseline_logreg(data_dir: str, label_mode: str, X_split: np.ndarray, y_train: np.ndarray) -> np.ndarray:
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.preprocessing import StandardScaler
+
+    X_train = T.load_inputs(data_dir, "train", mmap=True)
+    n_train = len(X_train)
+    if n_train > LR_MAX_TRAIN:
+        rng = np.random.default_rng(LR_SUBSAMPLE_SEED)
+        idx = np.sort(rng.choice(n_train, size=LR_MAX_TRAIN, replace=False))
+    else:
+        idx = np.arange(n_train)
+    Xf = np.asarray(X_train[idx, -1, :], dtype=np.float64)
+    yf = y_train[idx]
+
+    scaler = StandardScaler().fit(Xf)
+    clf = LogisticRegression(class_weight="balanced", max_iter=1000)
+    clf.fit(scaler.transform(Xf), yf)
+    return clf.predict(scaler.transform(np.asarray(X_split[:, -1, :], dtype=np.float64))).astype(np.int64)
+
+
+# Entry point
+
+def parse_args(argv=None):
+    p = argparse.ArgumentParser(description="Evaluate checkpoints on a split, with baselines.")
+    p.add_argument("--label-mode", choices=list(LABEL_MODES), default=DEFAULT_LABEL_MODE)
+    p.add_argument("--split", choices=["train", "val", "test"], default="test")
+    p.add_argument("--seeds", type=int, nargs="+", default=list(SEEDS))
+    p.add_argument("--data-dir", default=DATA_DIR)
+    p.add_argument("--models-dir", default=MODELS_DIR)
+    p.add_argument("--runs-dir", default=RUNS_DIR)
+    p.add_argument("--out", default=None, help="JSON output path (default RUNS_DIR/eval_{mode}_{split}.json)")
+    return p.parse_args(argv)
+
+
+def main(argv=None):
+    args = parse_args(argv)
+    mode, split = args.label_mode, args.split
+    out_path = args.out or os.path.join(args.runs_dir, f"eval_{mode}_{split}.json")
+
+    print(f"Device: {T.DEVICE} | label mode: {mode} | split: {split} | seeds: {args.seeds}")
+    X = T.load_inputs(args.data_dir, split)
+    y = T.load_labels(args.data_dir, split, mode)
+    end_row = T.load_end_rows(args.data_dir, split)
+    rows = T.load_rows(args.data_dir)
+    y_train = T.load_labels(args.data_dir, "train", mode)
+    print(f"{split}: {len(y):,} sequences; true label shares "
+          + "  ".join(f"{n}={c / len(y):.1%}" for n, c in zip(CLASS_NAMES, np.bincount(y, minlength=NUM_CLASSES))))
+
+    results = {
+        "script": "evaluate.py",
+        "label_mode": mode, "split": split, "seeds": args.seeds, "args": vars(args),
+        "git": T.git_state(), "manifest": T.manifest_info(args.data_dir),
+        "n_sequences": int(len(y)),
+        "true_label_counts": np.bincount(y, minlength=NUM_CLASSES).tolist(),
+        "per_seed": {}, "baselines": {},
+    }
+
+    accs = []
+    for seed in args.seeds:
+        path = T.checkpoint_path(args.models_dir, mode, seed)
+        model = T.load_model(path)
+        probs = T.predict_probs(model, X)
+        s = summarize(probs.argmax(axis=1).astype(np.int64), y)
+        s["checkpoint"] = path
+        results["per_seed"][str(seed)] = s
+        accs.append(s["accuracy"])
+        print_summary(f"model, seed {seed}", s)
+
+    accs = np.array(accs)
+    std = float(accs.std(ddof=1)) if len(accs) > 1 else 0.0
+    results["model_accuracy_mean"] = float(accs.mean())
+    results["model_accuracy_std"] = std
+
+    base = {
+        "majority_train": baseline_majority(y_train, len(y)),
+        "rule_mid_vs_past_avg": baseline_rule(rows["mid_price"], rows["past_avg_mid"], end_row),
+        "logreg_last_row": baseline_logreg(args.data_dir, mode, X, y_train),
+    }
+    for name, preds in base.items():
+        results["baselines"][name] = summarize(preds, y)
+        print_summary(f"baseline: {name}", results["baselines"][name])
+
+    print(f"\n=== Summary ({split}, label mode {mode}) ===")
+    print(f"{'method':<28}{'accuracy':>10}")
+    print(f"{'model (mean +- sample std)':<28}{accs.mean():>10.4f}  +- {std:.4f}  (n={len(accs)} seeds)")
+    for name in base:
+        print(f"{name:<28}{results['baselines'][name]['accuracy']:>10.4f}")
+
+    T.write_json(out_path, results)
+    print(f"\nWrote {out_path}")
 
 
 if __name__ == "__main__":
