@@ -1,0 +1,203 @@
+{
+  "created_at": "2026-12-06T20:32:52.426100+00:00",
+  "symbol": "BTCUSDT",
+  "n_rows": 588078,
+  "c1": 411654,
+  "c2": 499866,
+  "n_segments": 13,
+  "sequences": {
+    "train": 410048,
+    "val": 88063,
+    "test": 87997
+  },
+  "dropped": {
+    "windows_possible": 587979,
+    "no_full_history_s_lt_0": 99,
+    "cross_segment_or_null_mid_return": 1157,
+    "null_label_at_end_row": 500,
+    "valid_windows": 586322,
+    "purge_train": 50,
+    "embargo_val": 99,
+    "purge_val": 50,
+    "embargo_test": 15
+  },
+  "scaler": {
+    "file": "scaler.json",
+    "sha256": "e08f885dc294e953db16dfcb73d8777f73f41bf0428bcde6f5efcf29af3ebbf3",
+    "fit_on": "rows covered by train windows only",
+    "feature_names": [
+      "mid_return",
+      "spread",
+      "order_imbalance",
+      "microprice",
+      "depth_imbalance",
+      "relative_spread"
+    ],
+    "mean": [
+      -1.3783053202543354e-08,
+      1.3524038847673107e-07,
+      0.08624732582638911,
+      5.666193765985305e-09,
+      0.09420237883025971,
+      1.3432251234344955e-07
+    ],
+    "std": [
+      7.966747940221011e-06,
+      7.756976686227726e-07,
+      0.6946158094910858,
+      1.736342772223089e-07,
+      0.6856861127954778,
+      7.757056632163218e-07
+    ],
+    "n_rows_used": 410939,
+    "row_range_used": [
+      98,
+      411603
+    ]
+  },
+  "splits": {
+    "train": {
+      "n_sequences": 410048,
+      "row_range": [
+        98,
+        411603
+      ],
+      "snapshot_id_range": [
+        99,
+        411604
+      ],
+      "received_at_min": "2026-05-21T19:21:44.748887+00:00",
+      "received_at_max": "2026-05-22T16:41:13.099273+00:00",
+      "hours_spanned": 21.32,
+      "hours_active_within_segments": 12.97,
+      "class_balance": {
+        "smoothed": {
+          "counts": {
+            "DOWN": 48576,
+            "FLAT": 312657,
+            "UP": 48815
+          },
+          "pct": {
+            "DOWN": 11.85,
+            "FLAT": 76.25,
+            "UP": 11.9
+          }
+        },
+        "from_mid": {
+          "counts": {
+            "DOWN": 27758,
+            "FLAT": 354608,
+            "UP": 27682
+          },
+          "pct": {
+            "DOWN": 6.77,
+            "FLAT": 86.48,
+            "UP": 6.75
+          }
+        }
+      }
+    },
+    "val": {
+      "n_sequences": 88063,
+      "row_range": [
+        411654,
+        499815
+      ],
+      "snapshot_id_range": [
+        411655,
+        499816
+      ],
+      "received_at_min": "2026-05-22T16:41:18.095776+00:00",
+      "received_at_max": "2026-05-22T19:08:13.061389+00:00",
+      "hours_spanned": 2.45,
+      "hours_active_within_segments": 2.45,
+      "class_balance": {
+        "smoothed": {
+          "counts": {
+            "DOWN": 16920,
+            "FLAT": 54680,
+            "UP": 16463
+          },
+          "pct": {
+            "DOWN": 19.21,
+            "FLAT": 62.09,
+            "UP": 18.69
+          }
+        },
+        "from_mid": {
+          "counts": {
+            "DOWN": 10616,
+            "FLAT": 67543,
+            "UP": 9904
+          },
+          "pct": {
+            "DOWN": 12.06,
+            "FLAT": 76.7,
+            "UP": 11.25
+          }
+        }
+      }
+    },
+    "test": {
+      "n_sequences": 87997,
+      "row_range": [
+        499932,
+        588027
+      ],
+      "snapshot_id_range": [
+        499933,
+        588028
+      ],
+      "received_at_min": "2026-05-22T19:09:01.384719+00:00",
+      "received_at_max": "2026-05-22T21:35:51.160942+00:00",
+      "hours_spanned": 2.45,
+      "hours_active_within_segments": 2.45,
+      "class_balance": {
+        "smoothed": {
+          "counts": {
+            "DOWN": 17240,
+            "FLAT": 50802,
+            "UP": 19955
+          },
+          "pct": {
+            "DOWN": 19.59,
+            "FLAT": 57.73,
+            "UP": 22.68
+          }
+        },
+        "from_mid": {
+          "counts": {
+            "DOWN": 11836,
+            "FLAT": 63173,
+            "UP": 12988
+          },
+          "pct": {
+            "DOWN": 13.45,
+            "FLAT": 71.79,
+            "UP": 14.76
+          }
+        }
+      }
+    }
+  },
+  "config": {
+    "SEQ_LEN": 100,
+    "K_WINDOW": 50,
+    "LABEL_THRESHOLD": 5e-05,
+    "GAP_UPDATE_IDS": 5000,
+    "LABEL_MODES": {
+      "smoothed": "label",
+      "from_mid": "label_from_mid"
+    },
+    "TRAIN_FRAC": 0.7,
+    "VAL_FRAC": 0.15,
+    "FEATURE_COLUMNS": [
+      "mid_return",
+      "spread",
+      "order_imbalance",
+      "microprice",
+      "depth_imbalance",
+      "relative_spread"
+    ]
+  }
+}

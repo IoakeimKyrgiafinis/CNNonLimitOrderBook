@@ -1,0 +1,1900 @@
+{
+  "script": "backtest.py",
+  "label_mode": "from_mid",
+  "feature_set": "all6",
+  "feature_names": [
+    "mid_return",
+    "spread",
+    "order_imbalance",
+    "microprice",
+    "depth_imbalance",
+    "relative_spread"
+  ],
+  "seeds": [
+    0,
+    1,
+    2
+  ],
+  "args": {
+    "label_mode": "from_mid",
+    "feature_set": "all6",
+    "fill": "touch",
+    "seeds": [
+      0,
+      1,
+      2
+    ],
+    "data_dir": "data",
+    "models_dir": "models",
+    "runs_dir": "runs",
+    "out": null,
+    "diagnose": false
+  },
+  "git": {
+    "commit": "7e5aed3a0fc621fa0dc0720a7c97e2351547ed9f",
+    "dirty": false
+  },
+  "manifest": {
+    "path": "data\\manifest.json",
+    "sha256": "2185d93384b7345d8477b0f33e7ca33e6372679a1a824f1a13b08146082908a8",
+    "contents": {
+      "created_at": "2026-12-06T20:32:52.426100+00:00",
+      "symbol": "BTCUSDT",
+      "n_rows": 588078,
+      "c1": 411654,
+      "c2": 499866,
+      "n_segments": 13,
+      "sequences": {
+        "train": 410048,
+        "val": 88063,
+        "test": 87997
+      },
+      "dropped": {
+        "windows_possible": 587979,
+        "no_full_history_s_lt_0": 99,
+        "cross_segment_or_null_mid_return": 1157,
+        "null_label_at_end_row": 500,
+        "valid_windows": 586322,
+        "purge_train": 50,
+        "embargo_val": 99,
+        "purge_val": 50,
+        "embargo_test": 15
+      },
+      "scaler": {
+        "file": "scaler.json",
+        "sha256": "e08f885dc294e953db16dfcb73d8777f73f41bf0428bcde6f5efcf29af3ebbf3",
+        "fit_on": "rows covered by train windows only",
+        "feature_names": [
+          "mid_return",
+          "spread",
+          "order_imbalance",
+          "microprice",
+          "depth_imbalance",
+          "relative_spread"
+        ],
+        "mean": [
+          -1.3783053202543354e-08,
+          1.3524038847673107e-07,
+          0.08624732582638911,
+          5.666193765985305e-09,
+          0.09420237883025971,
+          1.3432251234344955e-07
+        ],
+        "std": [
+          7.966747940221011e-06,
+          7.756976686227726e-07,
+          0.6946158094910858,
+          1.736342772223089e-07,
+          0.6856861127954778,
+          7.757056632163218e-07
+        ],
+        "n_rows_used": 410939,
+        "row_range_used": [
+          98,
+          411603
+        ]
+      },
+      "splits": {
+        "train": {
+          "n_sequences": 410048,
+          "row_range": [
+            98,
+            411603
+          ],
+          "snapshot_id_range": [
+            99,
+            411604
+          ],
+          "received_at_min": "2026-05-21T19:21:44.748887+00:00",
+          "received_at_max": "2026-05-22T16:41:13.099273+00:00",
+          "hours_spanned": 21.32,
+          "hours_active_within_segments": 12.97,
+          "class_balance": {
+            "smoothed": {
+              "counts": {
+                "DOWN": 48576,
+                "FLAT": 312657,
+                "UP": 48815
+              },
+              "pct": {
+                "DOWN": 11.85,
+                "FLAT": 76.25,
+                "UP": 11.9
+              }
+            },
+            "from_mid": {
+              "counts": {
+                "DOWN": 27758,
+                "FLAT": 354608,
+                "UP": 27682
+              },
+              "pct": {
+                "DOWN": 6.77,
+                "FLAT": 86.48,
+                "UP": 6.75
+              }
+            }
+          }
+        },
+        "val": {
+          "n_sequences": 88063,
+          "row_range": [
+            411654,
+            499815
+          ],
+          "snapshot_id_range": [
+            411655,
+            499816
+          ],
+          "received_at_min": "2026-05-22T16:41:18.095776+00:00",
+          "received_at_max": "2026-05-22T19:08:13.061389+00:00",
+          "hours_spanned": 2.45,
+          "hours_active_within_segments": 2.45,
+          "class_balance": {
+            "smoothed": {
+              "counts": {
+                "DOWN": 16920,
+                "FLAT": 54680,
+                "UP": 16463
+              },
+              "pct": {
+                "DOWN": 19.21,
+                "FLAT": 62.09,
+                "UP": 18.69
+              }
+            },
+            "from_mid": {
+              "counts": {
+                "DOWN": 10616,
+                "FLAT": 67543,
+                "UP": 9904
+              },
+              "pct": {
+                "DOWN": 12.06,
+                "FLAT": 76.7,
+                "UP": 11.25
+              }
+            }
+          }
+        },
+        "test": {
+          "n_sequences": 87997,
+          "row_range": [
+            499932,
+            588027
+          ],
+          "snapshot_id_range": [
+            499933,
+            588028
+          ],
+          "received_at_min": "2026-05-22T19:09:01.384719+00:00",
+          "received_at_max": "2026-05-22T21:35:51.160942+00:00",
+          "hours_spanned": 2.45,
+          "hours_active_within_segments": 2.45,
+          "class_balance": {
+            "smoothed": {
+              "counts": {
+                "DOWN": 17240,
+                "FLAT": 50802,
+                "UP": 19955
+              },
+              "pct": {
+                "DOWN": 19.59,
+                "FLAT": 57.73,
+                "UP": 22.68
+              }
+            },
+            "from_mid": {
+              "counts": {
+                "DOWN": 11836,
+                "FLAT": 63173,
+                "UP": 12988
+              },
+              "pct": {
+                "DOWN": 13.45,
+                "FLAT": 71.79,
+                "UP": 14.76
+              }
+            }
+          }
+        }
+      },
+      "config": {
+        "SEQ_LEN": 100,
+        "K_WINDOW": 50,
+        "LABEL_THRESHOLD": 5e-05,
+        "GAP_UPDATE_IDS": 5000,
+        "LABEL_MODES": {
+          "smoothed": "label",
+          "from_mid": "label_from_mid"
+        },
+        "TRAIN_FRAC": 0.7,
+        "VAL_FRAC": 0.15,
+        "FEATURE_COLUMNS": [
+          "mid_return",
+          "spread",
+          "order_imbalance",
+          "microprice",
+          "depth_imbalance",
+          "relative_spread"
+        ]
+      }
+    }
+  },
+  "scaler": {
+    "path": "data\\scaler.json",
+    "sha256": "e08f885dc294e953db16dfcb73d8777f73f41bf0428bcde6f5efcf29af3ebbf3",
+    "contents": {
+      "feature_names": [
+        "mid_return",
+        "spread",
+        "order_imbalance",
+        "microprice",
+        "depth_imbalance",
+        "relative_spread"
+      ],
+      "mean": [
+        -1.3783053202543354e-08,
+        1.3524038847673107e-07,
+        0.08624732582638911,
+        5.666193765985305e-09,
+        0.09420237883025971,
+        1.3432251234344955e-07
+      ],
+      "std": [
+        7.966747940221011e-06,
+        7.756976686227726e-07,
+        0.6946158094910858,
+        1.736342772223089e-07,
+        0.6856861127954778,
+        7.757056632163218e-07
+      ],
+      "n_rows_used": 410939,
+      "row_range_used": [
+        98,
+        411603
+      ]
+    }
+  },
+  "fill": "touch",
+  "fee_rate_per_side": 0.001,
+  "fee_tiers_bp": {
+    "retail_taker": 10.0,
+    "retail_taker_bnb": 7.5,
+    "vip_taker": 4.0,
+    "maker": 1.0,
+    "zero": 0.0
+  },
+  "bootstrap": {
+    "block": 20,
+    "resamples": 2000,
+    "seed": 0
+  },
+  "per_seed": {
+    "0": {
+      "val_grid_hold": 50,
+      "val_grid": {
+        "0.5": {
+          "n_trades": 834,
+          "skipped_boundary": 0,
+          "skipped_no_room": 0,
+          "n_long": 300,
+          "n_short": 534,
+          "avg_hold_rows": 34.99760191846523,
+          "forced_exits": 456,
+          "signal_exits": 378,
+          "segment_cut_exits": 0,
+          "gross_win_rate": 0.5335731414868106,
+          "gross_mean_bp": 0.6028298775914848,
+          "gross_total_bp": 502.7601179112983,
+          "per_trade_std_bp": 1.4035767005025868,
+          "per_trade_mean_over_std": 0.4294955005847746,
+          "cumsum_drawdown_bp": -16.468954702925544,
+          "gross_mean_ci95_bp": [
+            0.5046161494599745,
+            0.704744220655014
+          ],
+          "t_stat": 12.403425539294382,
+          "break_even_fee_bp_per_side": 0.3014149387957424,
+          "net_mean_bp_by_tier": {
+            "retail_taker": -19.397170122408514,
+            "retail_taker_bnb": -14.397170122408514,
+            "vip_taker": -7.397170122408515,
+            "maker": -1.3971701224085153,
+            "zero": 0.6028298775914848
+          },
+          "net_mean_bp_fee_rate": -19.397170122408514,
+          "net_total_bp_fee_rate": -16177.239882088701,
+          "net_win_rate_fee_rate": 0.0
+        },
+        "0.55": {
+          "n_trades": 678,
+          "skipped_boundary": 0,
+          "skipped_no_room": 0,
+          "n_long": 227,
+          "n_short": 451,
+          "avg_hold_rows": 35.85693215339233,
+          "forced_exits": 389,
+          "signal_exits": 289,
+          "segment_cut_exits": 0,
+          "gross_win_rate": 0.5457227138643068,
+          "gross_mean_bp": 0.6393090567006797,
+          "gross_total_bp": 433.4515404430608,
+          "per_trade_std_bp": 1.5923988748749232,
+          "per_trade_mean_over_std": 0.401475451149697,
+          "cumsum_drawdown_bp": -16.824768129342544,
+          "gross_mean_ci95_bp": [
+            0.4963124880655301,
+            0.7700073867029472
+          ],
+          "t_stat": 10.453791689135008,
+          "break_even_fee_bp_per_side": 0.31965452835033986,
+          "net_mean_bp_by_tier": {
+            "retail_taker": -19.36069094329932,
+            "retail_taker_bnb": -14.36069094329932,
+            "vip_taker": -7.36069094329932,
+            "maker": -1.3606909432993204,
+            "zero": 0.6393090567006797
+          },
+          "net_mean_bp_fee_rate": -19.36069094329932,
+          "net_total_bp_fee_rate": -13126.54845955694,
+          "net_win_rate_fee_rate": 0.0
+        },
+        "0.6": {
+          "n_trades": 536,
+          "skipped_boundary": 0,
+          "skipped_no_room": 0,
+          "n_long": 164,
+          "n_short": 372,
+          "avg_hold_rows": 36.07089552238806,
+          "forced_exits": 311,
+          "signal_exits": 225,
+          "segment_cut_exits": 0,
+          "gross_win_rate": 0.5522388059701493,
+          "gross_mean_bp": 0.6086065574773146,
+          "gross_total_bp": 326.2131148078406,
+          "per_trade_std_bp": 1.6763601642917758,
+          "per_trade_mean_over_std": 0.36305238602137574,
+          "cumsum_drawdown_bp": -19.08443075713211,
+          "gross_mean_ci95_bp": [
+            0.4290836684078368,
+            0.766604205927906
+          ],
+          "t_stat": 8.405270415504566,
+          "break_even_fee_bp_per_side": 0.3043032787386573,
+          "net_mean_bp_by_tier": {
+            "retail_taker": -19.391393442522684,
+            "retail_taker_bnb": -14.391393442522686,
+            "vip_taker": -7.391393442522685,
+            "maker": -1.3913934425226855,
+            "zero": 0.6086065574773146
+          },
+          "net_mean_bp_fee_rate": -19.391393442522684,
+          "net_total_bp_fee_rate": -10393.78688519216,
+          "net_win_rate_fee_rate": 0.0
+        },
+        "0.65": {
+          "n_trades": 400,
+          "skipped_boundary": 0,
+          "skipped_no_room": 0,
+          "n_long": 119,
+          "n_short": 281,
+          "avg_hold_rows": 35.54,
+          "forced_exits": 229,
+          "signal_exits": 171,
+          "segment_cut_exits": 0,
+          "gross_win_rate": 0.555,
+          "gross_mean_bp": 0.6281770578905295,
+          "gross_total_bp": 251.2708231562118,
+          "per_trade_std_bp": 1.9575859500729793,
+          "per_trade_mean_over_std": 0.32089373029424884,
+          "cumsum_drawdown_bp": -15.632672417817716,
+          "gross_mean_ci95_bp": [
+            0.41547555696107213,
+            0.8145478439626486
+          ],
+          "t_stat": 6.417874605884977,
+          "break_even_fee_bp_per_side": 0.31408852894526473,
+          "net_mean_bp_by_tier": {
+            "retail_taker": -19.37182294210947,
+            "retail_taker_bnb": -14.371822942109471,
+            "vip_taker": -7.37182294210947,
+            "maker": -1.3718229421094705,
+            "zero": 0.6281770578905295
+          },
+          "net_mean_bp_fee_rate": -19.37182294210947,
+          "net_total_bp_fee_rate": -7748.729176843788,
+          "net_win_rate_fee_rate": 0.0
+        },
+        "0.7": {
+          "n_trades": 285,
+          "skipped_boundary": 0,
+          "skipped_no_room": 0,
+          "n_long": 83,
+          "n_short": 202,
+          "avg_hold_rows": 35.68421052631579,
+          "forced_exits": 164,
+          "signal_exits": 121,
+          "segment_cut_exits": 0,
+          "gross_win_rate": 0.5333333333333333,
+          "gross_mean_bp": 0.6880510645778875,
+          "gross_total_bp": 196.09455340469793,
+          "per_trade_std_bp": 2.3414462494916597,
+          "per_trade_mean_over_std": 0.29385729641552394,
+          "cumsum_drawdown_bp": -15.615933481111,
+          "gross_mean_ci95_bp": [
+            0.42607314970507243,
+            0.9148079462486581
+          ],
+          "t_stat": 4.960882132962112,
+          "break_even_fee_bp_per_side": 0.3440255322889437,
+          "net_mean_bp_by_tier": {
+            "retail_taker": -19.311948935422112,
+            "retail_taker_bnb": -14.311948935422112,
+            "vip_taker": -7.311948935422112,
+            "maker": -1.3119489354221125,
+            "zero": 0.6880510645778875
+          },
+          "net_mean_bp_fee_rate": -19.311948935422112,
+          "net_total_bp_fee_rate": -5503.905446595302,
+          "net_win_rate_fee_rate": 0.0
+        },
+        "0.75": {
+          "n_trades": 176,
+          "skipped_boundary": 0,
+          "skipped_no_room": 0,
+          "n_long": 44,
+          "n_short": 132,
+          "avg_hold_rows": 38.91477272727273,
+          "forced_exits": 112,
+          "signal_exits": 64,
+          "segment_cut_exits": 0,
+          "gross_win_rate": 0.5681818181818182,
+          "gross_mean_bp": 0.8329646392226533,
+          "gross_total_bp": 146.60177650318698,
+          "per_trade_std_bp": 2.506722241784753,
+          "per_trade_mean_over_std": 0.3322923558653206,
+          "cumsum_drawdown_bp": -14.190713030319962,
+          "gross_mean_ci95_bp": [
+            0.3867918752503051,
+            1.31547559658731
+          ],
+          "t_stat": 4.408356260434084,
+          "break_even_fee_bp_per_side": 0.41648231961132665,
+          "net_mean_bp_by_tier": {
+            "retail_taker": -19.167035360777348,
+            "retail_taker_bnb": -14.167035360777346,
+            "vip_taker": -7.167035360777347,
+            "maker": -1.1670353607773467,
+            "zero": 0.8329646392226533
+          },
+          "net_mean_bp_fee_rate": -19.167035360777348,
+          "net_total_bp_fee_rate": -3373.398223496813,
+          "net_win_rate_fee_rate": 0.0
+        },
+        "0.8": {
+          "n_trades": 100,
+          "skipped_boundary": 0,
+          "skipped_no_room": 0,
+          "n_long": 26,
+          "n_short": 74,
+          "avg_hold_rows": 39.82,
+          "forced_exits": 69,
+          "signal_exits": 31,
+          "segment_cut_exits": 0,
+          "gross_win_rate": 0.57,
+          "gross_mean_bp": 0.7039684901696424,
+          "gross_total_bp": 70.39684901696424,
+          "per_trade_std_bp": 3.4061029237051645,
+          "per_trade_mean_over_std": 0.20667857253234856,
+          "cumsum_drawdown_bp": -16.98402768137295,
+          "gross_mean_ci95_bp": [
+            0.09880332149476174,
+            1.3381486894820902
+          ],
+          "t_stat": 2.0667857253234856,
+          "break_even_fee_bp_per_side": 0.3519842450848212,
+          "net_mean_bp_by_tier": {
+            "retail_taker": -19.296031509830357,
+            "retail_taker_bnb": -14.296031509830357,
+            "vip_taker": -7.296031509830358,
+            "maker": -1.2960315098303576,
+            "zero": 0.7039684901696424
+          },
+          "net_mean_bp_fee_rate": -19.296031509830357,
+          "net_total_bp_fee_rate": -1929.6031509830357,
+          "net_win_rate_fee_rate": 0.0
+        },
+        "0.85": {
+          "n_trades": 38,
+          "skipped_boundary": 0,
+          "skipped_no_room": 0,
+          "n_long": 5,
+          "n_short": 33,
+          "avg_hold_rows": 45.39473684210526,
+          "forced_exits": 33,
+          "signal_exits": 5,
+          "segment_cut_exits": 0,
+          "gross_win_rate": 0.6052631578947368,
+          "gross_mean_bp": 0.9194765168524469,
+          "gross_total_bp": 34.94010764039298,
+          "per_trade_std_bp": 3.3103052377133793,
+          "per_trade_mean_over_std": 0.2777618530089337,
+          "cumsum_drawdown_bp": -8.346542540999327,
+          "gross_mean_ci95_bp": [
+            0.6463970774118022,
+            1.562589370981797
+          ],
+          "t_stat": 1.7122390561788812,
+          "break_even_fee_bp_per_side": 0.45973825842622346,
+          "net_mean_bp_by_tier": {
+            "retail_taker": -19.08052348314755,
+            "retail_taker_bnb": -14.080523483147553,
+            "vip_taker": -7.080523483147553,
+            "maker": -1.080523483147553,
+            "zero": 0.9194765168524469
+          },
+          "net_mean_bp_fee_rate": -19.08052348314755,
+          "net_total_bp_fee_rate": -725.059892359607,
+          "net_win_rate_fee_rate": 0.0
+        },
+        "0.9": {
+          "n_trades": 5,
+          "skipped_boundary": 0,
+          "skipped_no_room": 0,
+          "n_long": 0,
+          "n_short": 5,
+          "avg_hold_rows": 50.0,
+          "forced_exits": 5,
+          "signal_exits": 0,
+          "segment_cut_exits": 0,
+          "gross_win_rate": 0.2,
+          "gross_mean_bp": -0.6807663028448683,
+          "gross_total_bp": -3.4038315142243416,
+          "per_trade_std_bp": 1.7233763331217884,
+          "per_trade_mean_over_std": -0.39501894610082217,
+          "cumsum_drawdown_bp": -4.16664451361058,
+          "gross_mean_ci95_bp": [
+            -0.6807663028448683,
+            -0.6807663028448683
+          ],
+          "t_stat": -0.8832892158817639,
+          "break_even_fee_bp_per_side": -0.34038315142243414,
+          "net_mean_bp_by_tier": {
+            "retail_taker": -20.68076630284487,
+            "retail_taker_bnb": -15.680766302844868,
+            "vip_taker": -8.680766302844868,
+            "maker": -2.6807663028448685,
+            "zero": -0.6807663028448683
+          },
+          "net_mean_bp_fee_rate": -20.68076630284487,
+          "net_total_bp_fee_rate": -103.40383151422434,
+          "net_win_rate_fee_rate": 0.0
+        }
+      },
+      "selected_threshold": 0.7,
+      "selection_qualified": true,
+      "test_selected": {
+        "50": {
+          "n_trades": 478,
+          "skipped_boundary": 0,
+          "skipped_no_room": 0,
+          "n_long": 163,
+          "n_short": 315,
+          "avg_hold_rows": 34.32008368200837,
+          "forced_exits": 237,
+          "signal_exits": 241,
+          "segment_cut_exits": 0,
+          "gross_win_rate": 0.5543933054393305,
+          "gross_mean_bp": 0.5577110443586563,
+          "gross_total_bp": 266.5858792034377,
+          "per_trade_std_bp": 2.147150532955427,
+          "per_trade_mean_over_std": 0.2597447341481921,
+          "cumsum_drawdown_bp": -64.2199899360616,
+          "gross_mean_ci95_bp": [
+            0.25321627792828444,
+            0.8020816390569406
+          ],
+          "t_stat": 5.678853957152602,
+          "break_even_fee_bp_per_side": 0.27885552217932813,
+          "net_mean_bp_by_tier": {
+            "retail_taker": -19.442288955641345,
+            "retail_taker_bnb": -14.442288955641343,
+            "vip_taker": -7.442288955641343,
+            "maker": -1.4422889556413439,
+            "zero": 0.5577110443586563
+          },
+          "net_mean_bp_fee_rate": -19.442288955641345,
+          "net_total_bp_fee_rate": -9293.414120796562,
+          "net_win_rate_fee_rate": 0.0
+        },
+        "100": {
+          "n_trades": 407,
+          "skipped_boundary": 0,
+          "skipped_no_room": 0,
+          "n_long": 149,
+          "n_short": 258,
+          "avg_hold_rows": 54.351351351351354,
+          "forced_exits": 142,
+          "signal_exits": 265,
+          "segment_cut_exits": 0,
+          "gross_win_rate": 0.5626535626535627,
+          "gross_mean_bp": 0.643931791369265,
+          "gross_total_bp": 262.08023908729086,
+          "per_trade_std_bp": 2.61748149838551,
+          "per_trade_mean_over_std": 0.2460119743984624,
+          "cumsum_drawdown_bp": -49.39262931225053,
+          "gross_mean_ci95_bp": [
+            0.3574655732099674,
+            0.9208403557059459
+          ],
+          "t_stat": 4.963104860851108,
+          "break_even_fee_bp_per_side": 0.3219658956846325,
+          "net_mean_bp_by_tier": {
+            "retail_taker": -19.356068208630735,
+            "retail_taker_bnb": -14.356068208630735,
+            "vip_taker": -7.3560682086307345,
+            "maker": -1.356068208630735,
+            "zero": 0.643931791369265
+          },
+          "net_mean_bp_fee_rate": -19.356068208630735,
+          "net_total_bp_fee_rate": -7877.9197609127095,
+          "net_win_rate_fee_rate": 0.0
+        },
+        "400": {
+          "n_trades": 344,
+          "skipped_boundary": 0,
+          "skipped_no_room": 0,
+          "n_long": 144,
+          "n_short": 200,
+          "avg_hold_rows": 114.46220930232558,
+          "forced_exits": 58,
+          "signal_exits": 286,
+          "segment_cut_exits": 0,
+          "gross_win_rate": 0.5523255813953488,
+          "gross_mean_bp": 0.7703848826799103,
+          "gross_total_bp": 265.01239964188915,
+          "per_trade_std_bp": 3.331114096352477,
+          "per_trade_mean_over_std": 0.23126943731031938,
+          "cumsum_drawdown_bp": -39.17989143252073,
+          "gross_mean_ci95_bp": [
+            0.5117772316804782,
+            1.1389817044240858
+          ],
+          "t_stat": 4.2894090625677235,
+          "break_even_fee_bp_per_side": 0.38519244133995517,
+          "net_mean_bp_by_tier": {
+            "retail_taker": -19.22961511732009,
+            "retail_taker_bnb": -14.22961511732009,
+            "vip_taker": -7.2296151173200895,
+            "maker": -1.2296151173200895,
+            "zero": 0.7703848826799103
+          },
+          "net_mean_bp_fee_rate": -19.22961511732009,
+          "net_total_bp_fee_rate": -6614.987600358111,
+          "net_win_rate_fee_rate": 0.0
+        }
+      },
+      "test_legacy_0.8": {
+        "50": {
+          "n_trades": 177,
+          "skipped_boundary": 0,
+          "skipped_no_room": 0,
+          "n_long": 48,
+          "n_short": 129,
+          "avg_hold_rows": 42.559322033898304,
+          "forced_exits": 129,
+          "signal_exits": 48,
+          "segment_cut_exits": 0,
+          "gross_win_rate": 0.536723163841808,
+          "gross_mean_bp": 0.5037113387373685,
+          "gross_total_bp": 89.15690695651423,
+          "per_trade_std_bp": 2.2388699414807403,
+          "per_trade_mean_over_std": 0.22498463595622026,
+          "cumsum_drawdown_bp": -25.279667004690495,
+          "gross_mean_ci95_bp": [
+            0.15708648108264256,
+            0.8008790318051131
+          ],
+          "t_stat": 2.9932259012133504,
+          "break_even_fee_bp_per_side": 0.25185566936868425,
+          "net_mean_bp_by_tier": {
+            "retail_taker": -19.496288661262632,
+            "retail_taker_bnb": -14.496288661262632,
+            "vip_taker": -7.496288661262631,
+            "maker": -1.4962886612626316,
+            "zero": 0.5037113387373685
+          },
+          "net_mean_bp_fee_rate": -19.496288661262632,
+          "net_total_bp_fee_rate": -3450.8430930434856,
+          "net_win_rate_fee_rate": 0.0
+        },
+        "100": {
+          "n_trades": 141,
+          "skipped_boundary": 0,
+          "skipped_no_room": 0,
+          "n_long": 36,
+          "n_short": 105,
+          "avg_hold_rows": 74.77304964539007,
+          "forced_exits": 81,
+          "signal_exits": 60,
+          "segment_cut_exits": 0,
+          "gross_win_rate": 0.5673758865248227,
+          "gross_mean_bp": 0.3362828612283695,
+          "gross_total_bp": 47.415883433200094,
+          "per_trade_std_bp": 4.1262119666160215,
+          "per_trade_mean_over_std": 0.08149917259441253,
+          "cumsum_drawdown_bp": -47.73728689749809,
+          "gross_mean_ci95_bp": [
+            -0.3031611735201716,
+            0.7896910678411809
+          ],
+          "t_stat": 0.9677490551965999,
+          "break_even_fee_bp_per_side": 0.16814143061418474,
+          "net_mean_bp_by_tier": {
+            "retail_taker": -19.66371713877163,
+            "retail_taker_bnb": -14.66371713877163,
+            "vip_taker": -7.663717138771631,
+            "maker": -1.6637171387716305,
+            "zero": 0.3362828612283695
+          },
+          "net_mean_bp_fee_rate": -19.66371713877163,
+          "net_total_bp_fee_rate": -2772.5841165668,
+          "net_win_rate_fee_rate": 0.0
+        },
+        "400": {
+          "n_trades": 98,
+          "skipped_boundary": 0,
+          "skipped_no_room": 0,
+          "n_long": 31,
+          "n_short": 67,
+          "avg_hold_rows": 193.0612244897959,
+          "forced_exits": 31,
+          "signal_exits": 67,
+          "segment_cut_exits": 0,
+          "gross_win_rate": 0.5102040816326531,
+          "gross_mean_bp": 0.25985279351996704,
+          "gross_total_bp": 25.465573764956773,
+          "per_trade_std_bp": 6.556931449267594,
+          "per_trade_mean_over_std": 0.03963024404487139,
+          "cumsum_drawdown_bp": -62.855457993592665,
+          "gross_mean_ci95_bp": [
+            -1.038283675965134,
+            1.4649046564824608
+          ],
+          "t_stat": 0.392319400258889,
+          "break_even_fee_bp_per_side": 0.12992639675998352,
+          "net_mean_bp_by_tier": {
+            "retail_taker": -19.74014720648003,
+            "retail_taker_bnb": -14.740147206480033,
+            "vip_taker": -7.740147206480033,
+            "maker": -1.740147206480033,
+            "zero": 0.25985279351996704
+          },
+          "net_mean_bp_fee_rate": -19.74014720648003,
+          "net_total_bp_fee_rate": -1934.5344262350432,
+          "net_win_rate_fee_rate": 0.0
+        }
+      }
+    },
+    "1": {
+      "val_grid_hold": 50,
+      "val_grid": {
+        "0.5": {
+          "n_trades": 735,
+          "skipped_boundary": 0,
+          "skipped_no_room": 0,
+          "n_long": 214,
+          "n_short": 521,
+          "avg_hold_rows": 39.72108843537415,
+          "forced_exits": 481,
+          "signal_exits": 254,
+          "segment_cut_exits": 0,
+          "gross_win_rate": 0.5333333333333333,
+          "gross_mean_bp": 0.5270976231984738,
+          "gross_total_bp": 387.41675305087824,
+          "per_trade_std_bp": 1.6960216967169948,
+          "per_trade_mean_over_std": 0.31078471709340844,
+          "cumsum_drawdown_bp": -26.069185203645304,
+          "gross_mean_ci95_bp": [
+            0.3807957161092891,
+            0.6593711893820985
+          ],
+          "t_stat": 8.425648234909879,
+          "break_even_fee_bp_per_side": 0.2635488115992369,
+          "net_mean_bp_by_tier": {
+            "retail_taker": -19.472902376801525,
+            "retail_taker_bnb": -14.472902376801526,
+            "vip_taker": -7.472902376801526,
+            "maker": -1.4729023768015264,
+            "zero": 0.5270976231984738
+          },
+          "net_mean_bp_fee_rate": -19.472902376801525,
+          "net_total_bp_fee_rate": -14312.583246949122,
+          "net_win_rate_fee_rate": 0.0
+        },
+        "0.55": {
+          "n_trades": 538,
+          "skipped_boundary": 0,
+          "skipped_no_room": 0,
+          "n_long": 148,
+          "n_short": 390,
+          "avg_hold_rows": 40.6542750929368,
+          "forced_exits": 362,
+          "signal_exits": 176,
+          "segment_cut_exits": 0,
+          "gross_win_rate": 0.533457249070632,
+          "gross_mean_bp": 0.529118920577684,
+          "gross_total_bp": 284.66597927079397,
+          "per_trade_std_bp": 1.9212191829969683,
+          "per_trade_mean_over_std": 0.27540788956327994,
+          "cumsum_drawdown_bp": -26.333151227820935,
+          "gross_mean_ci95_bp": [
+            0.35018523341064023,
+            0.6999086504585623
+          ],
+          "t_stat": 6.388038355468013,
+          "break_even_fee_bp_per_side": 0.264559460288842,
+          "net_mean_bp_by_tier": {
+            "retail_taker": -19.470881079422316,
+            "retail_taker_bnb": -14.470881079422316,
+            "vip_taker": -7.470881079422316,
+            "maker": -1.4708810794223162,
+            "zero": 0.529118920577684
+          },
+          "net_mean_bp_fee_rate": -19.470881079422316,
+          "net_total_bp_fee_rate": -10475.334020729206,
+          "net_win_rate_fee_rate": 0.0
+        },
+        "0.6": {
+          "n_trades": 357,
+          "skipped_boundary": 0,
+          "skipped_no_room": 0,
+          "n_long": 98,
+          "n_short": 259,
+          "avg_hold_rows": 42.59943977591036,
+          "forced_exits": 256,
+          "signal_exits": 101,
+          "segment_cut_exits": 0,
+          "gross_win_rate": 0.5490196078431373,
+          "gross_mean_bp": 0.5566585136348668,
+          "gross_total_bp": 198.72708936764747,
+          "per_trade_std_bp": 2.3348861922182715,
+          "per_trade_mean_over_std": 0.23840927043472313,
+          "cumsum_drawdown_bp": -30.085044602610438,
+          "gross_mean_ci95_bp": [
+            0.29264404759782014,
+            0.7838636739037046
+          ],
+          "t_stat": 4.5046105205478595,
+          "break_even_fee_bp_per_side": 0.2783292568174334,
+          "net_mean_bp_by_tier": {
+            "retail_taker": -19.44334148636513,
+            "retail_taker_bnb": -14.443341486365133,
+            "vip_taker": -7.443341486365133,
+            "maker": -1.4433414863651333,
+            "zero": 0.5566585136348668
+          },
+          "net_mean_bp_fee_rate": -19.44334148636513,
+          "net_total_bp_fee_rate": -6941.272910632352,
+          "net_win_rate_fee_rate": 0.0
+        },
+        "0.65": {
+          "n_trades": 231,
+          "skipped_boundary": 0,
+          "skipped_no_room": 0,
+          "n_long": 63,
+          "n_short": 168,
+          "avg_hold_rows": 43.74458874458875,
+          "forced_exits": 178,
+          "signal_exits": 53,
+          "segment_cut_exits": 0,
+          "gross_win_rate": 0.5324675324675324,
+          "gross_mean_bp": 0.40095624760101134,
+          "gross_total_bp": 92.62089319583362,
+          "per_trade_std_bp": 2.7227717527242006,
+          "per_trade_mean_over_std": 0.14726032294107821,
+          "cumsum_drawdown_bp": -28.641971071931728,
+          "gross_mean_ci95_bp": [
+            0.03431847102217588,
+            0.7091027700410665
+          ],
+          "t_stat": 2.238163136734264,
+          "break_even_fee_bp_per_side": 0.20047812380050567,
+          "net_mean_bp_by_tier": {
+            "retail_taker": -19.599043752398988,
+            "retail_taker_bnb": -14.59904375239899,
+            "vip_taker": -7.599043752398988,
+            "maker": -1.5990437523989887,
+            "zero": 0.40095624760101134
+          },
+          "net_mean_bp_fee_rate": -19.599043752398988,
+          "net_total_bp_fee_rate": -4527.379106804166,
+          "net_win_rate_fee_rate": 0.0
+        },
+        "0.7": {
+          "n_trades": 139,
+          "skipped_boundary": 0,
+          "skipped_no_room": 0,
+          "n_long": 43,
+          "n_short": 96,
+          "avg_hold_rows": 44.992805755395686,
+          "forced_exits": 113,
+          "signal_exits": 26,
+          "segment_cut_exits": 0,
+          "gross_win_rate": 0.49640287769784175,
+          "gross_mean_bp": 0.3404754775759171,
+          "gross_total_bp": 47.32609138305248,
+          "per_trade_std_bp": 3.394558595984529,
+          "per_trade_mean_over_std": 0.10030036835383262,
+          "cumsum_drawdown_bp": -29.32468209413621,
+          "gross_mean_ci95_bp": [
+            0.02102145667042874,
+            0.8096953826578082
+          ],
+          "t_stat": 1.182523902919563,
+          "break_even_fee_bp_per_side": 0.17023773878795856,
+          "net_mean_bp_by_tier": {
+            "retail_taker": -19.659524522424082,
+            "retail_taker_bnb": -14.659524522424082,
+            "vip_taker": -7.659524522424083,
+            "maker": -1.6595245224240829,
+            "zero": 0.3404754775759171
+          },
+          "net_mean_bp_fee_rate": -19.659524522424082,
+          "net_total_bp_fee_rate": -2732.6739086169473,
+          "net_win_rate_fee_rate": 0.0
+        },
+        "0.75": {
+          "n_trades": 87,
+          "skipped_boundary": 0,
+          "skipped_no_room": 0,
+          "n_long": 32,
+          "n_short": 55,
+          "avg_hold_rows": 45.89655172413793,
+          "forced_exits": 70,
+          "signal_exits": 17,
+          "segment_cut_exits": 0,
+          "gross_win_rate": 0.5402298850574713,
+          "gross_mean_bp": 0.32085728270530217,
+          "gross_total_bp": 27.91458359536129,
+          "per_trade_std_bp": 3.965064643936739,
+          "per_trade_mean_over_std": 0.0809210722947349,
+          "cumsum_drawdown_bp": -25.86723478595598,
+          "gross_mean_ci95_bp": [
+            -0.06993847713671031,
+            1.0177328091618871
+          ],
+          "t_stat": 0.754781514675396,
+          "break_even_fee_bp_per_side": 0.16042864135265109,
+          "net_mean_bp_by_tier": {
+            "retail_taker": -19.6791427172947,
+            "retail_taker_bnb": -14.679142717294697,
+            "vip_taker": -7.679142717294698,
+            "maker": -1.6791427172946978,
+            "zero": 0.32085728270530217
+          },
+          "net_mean_bp_fee_rate": -19.6791427172947,
+          "net_total_bp_fee_rate": -1712.0854164046386,
+          "net_win_rate_fee_rate": 0.0
+        },
+        "0.8": {
+          "n_trades": 46,
+          "skipped_boundary": 0,
+          "skipped_no_room": 0,
+          "n_long": 20,
+          "n_short": 26,
+          "avg_hold_rows": 46.93478260869565,
+          "forced_exits": 38,
+          "signal_exits": 8,
+          "segment_cut_exits": 0,
+          "gross_win_rate": 0.45652173913043476,
+          "gross_mean_bp": 0.12096183819751304,
+          "gross_total_bp": 5.564244557085599,
+          "per_trade_std_bp": 5.128372285494745,
+          "per_trade_mean_over_std": 0.02358678962126939,
+          "cumsum_drawdown_bp": -30.40209249494761,
+          "gross_mean_ci95_bp": [
+            -0.6632408753549197,
+            1.044422950885472
+          ],
+          "t_stat": 0.15997339045400327,
+          "break_even_fee_bp_per_side": 0.06048091909875652,
+          "net_mean_bp_by_tier": {
+            "retail_taker": -19.879038161802487,
+            "retail_taker_bnb": -14.879038161802487,
+            "vip_taker": -7.879038161802487,
+            "maker": -1.879038161802487,
+            "zero": 0.12096183819751304
+          },
+          "net_mean_bp_fee_rate": -19.879038161802487,
+          "net_total_bp_fee_rate": -914.4357554429145,
+          "net_win_rate_fee_rate": 0.0
+        },
+        "0.85": {
+          "n_trades": 21,
+          "skipped_boundary": 0,
+          "skipped_no_room": 0,
+          "n_long": 10,
+          "n_short": 11,
+          "avg_hold_rows": 48.476190476190474,
+          "forced_exits": 20,
+          "signal_exits": 1,
+          "segment_cut_exits": 0,
+          "gross_win_rate": 0.42857142857142855,
+          "gross_mean_bp": -0.4942576624111953,
+          "gross_total_bp": -10.379410910635102,
+          "per_trade_std_bp": 5.454261117324994,
+          "per_trade_mean_over_std": -0.09061862858769781,
+          "cumsum_drawdown_bp": -32.65809397973038,
+          "gross_mean_ci95_bp": [
+            -0.5567984638614546,
+            -0.46299250984812657
+          ],
+          "t_stat": -0.4152667248762144,
+          "break_even_fee_bp_per_side": -0.24712883120559764,
+          "net_mean_bp_by_tier": {
+            "retail_taker": -20.494257662411194,
+            "retail_taker_bnb": -15.494257662411195,
+            "vip_taker": -8.494257662411195,
+            "maker": -2.4942576624111954,
+            "zero": -0.4942576624111953
+          },
+          "net_mean_bp_fee_rate": -20.494257662411194,
+          "net_total_bp_fee_rate": -430.3794109106351,
+          "net_win_rate_fee_rate": 0.0
+        },
+        "0.9": {
+          "n_trades": 5,
+          "skipped_boundary": 0,
+          "skipped_no_room": 0,
+          "n_long": 2,
+          "n_short": 3,
+          "avg_hold_rows": 50.0,
+          "forced_exits": 5,
+          "signal_exits": 0,
+          "segment_cut_exits": 0,
+          "gross_win_rate": 0.8,
+          "gross_mean_bp": 2.068048186352552,
+          "gross_total_bp": 10.34024093176276,
+          "per_trade_std_bp": 4.19519648192409,
+          "per_trade_mean_over_std": 0.49295621677391854,
+          "cumsum_drawdown_bp": -2.0595666015972576,
+          "gross_mean_ci95_bp": [
+            2.068048186352552,
+            2.068048186352552
+          ],
+          "t_stat": 1.102283610637604,
+          "break_even_fee_bp_per_side": 1.034024093176276,
+          "net_mean_bp_by_tier": {
+            "retail_taker": -17.931951813647448,
+            "retail_taker_bnb": -12.931951813647448,
+            "vip_taker": -5.931951813647448,
+            "maker": 0.06804818635255216,
+            "zero": 2.068048186352552
+          },
+          "net_mean_bp_fee_rate": -17.931951813647448,
+          "net_total_bp_fee_rate": -89.65975906823724,
+          "net_win_rate_fee_rate": 0.0
+        }
+      },
+      "selected_threshold": 0.6,
+      "selection_qualified": true,
+      "test_selected": {
+        "50": {
+          "n_trades": 562,
+          "skipped_boundary": 0,
+          "skipped_no_room": 0,
+          "n_long": 193,
+          "n_short": 369,
+          "avg_hold_rows": 36.65124555160142,
+          "forced_exits": 311,
+          "signal_exits": 251,
+          "segment_cut_exits": 0,
+          "gross_win_rate": 0.5427046263345195,
+          "gross_mean_bp": 0.577247177589481,
+          "gross_total_bp": 324.4129138052883,
+          "per_trade_std_bp": 2.3462921711101137,
+          "per_trade_mean_over_std": 0.24602527540990982,
+          "cumsum_drawdown_bp": -68.39286771734724,
+          "gross_mean_ci95_bp": [
+            0.2883599776850334,
+            0.8299702255163437
+          ],
+          "t_stat": 5.832407831331186,
+          "break_even_fee_bp_per_side": 0.2886235887947405,
+          "net_mean_bp_by_tier": {
+            "retail_taker": -19.42275282241052,
+            "retail_taker_bnb": -14.42275282241052,
+            "vip_taker": -7.422752822410519,
+            "maker": -1.422752822410519,
+            "zero": 0.577247177589481
+          },
+          "net_mean_bp_fee_rate": -19.42275282241052,
+          "net_total_bp_fee_rate": -10915.587086194711,
+          "net_win_rate_fee_rate": 0.0
+        },
+        "100": {
+          "n_trades": 455,
+          "skipped_boundary": 0,
+          "skipped_no_room": 0,
+          "n_long": 164,
+          "n_short": 291,
+          "avg_hold_rows": 59.903296703296704,
+          "forced_exits": 179,
+          "signal_exits": 276,
+          "segment_cut_exits": 0,
+          "gross_win_rate": 0.578021978021978,
+          "gross_mean_bp": 0.6892594920278833,
+          "gross_total_bp": 313.6130688726869,
+          "per_trade_std_bp": 3.0660103016281544,
+          "per_trade_mean_over_std": 0.22480664584259985,
+          "cumsum_drawdown_bp": -84.97610684415822,
+          "gross_mean_ci95_bp": [
+            0.274230480500014,
+            1.0442506478334086
+          ],
+          "t_stat": 4.795289641598832,
+          "break_even_fee_bp_per_side": 0.34462974601394164,
+          "net_mean_bp_by_tier": {
+            "retail_taker": -19.310740507972117,
+            "retail_taker_bnb": -14.310740507972117,
+            "vip_taker": -7.310740507972117,
+            "maker": -1.3107405079721168,
+            "zero": 0.6892594920278833
+          },
+          "net_mean_bp_fee_rate": -19.310740507972117,
+          "net_total_bp_fee_rate": -8786.386931127314,
+          "net_win_rate_fee_rate": 0.0
+        },
+        "400": {
+          "n_trades": 367,
+          "skipped_boundary": 0,
+          "skipped_no_room": 0,
+          "n_long": 151,
+          "n_short": 216,
+          "avg_hold_rows": 121.25068119891009,
+          "forced_exits": 61,
+          "signal_exits": 306,
+          "segment_cut_exits": 0,
+          "gross_win_rate": 0.547683923705722,
+          "gross_mean_bp": 0.8598450367238746,
+          "gross_total_bp": 315.56312847766196,
+          "per_trade_std_bp": 3.679307199547535,
+          "per_trade_mean_over_std": 0.2336975387185975,
+          "cumsum_drawdown_bp": -80.0727392785037,
+          "gross_mean_ci95_bp": [
+            0.4011360154791716,
+            1.2817036951909788
+          ],
+          "t_stat": 4.477000785609586,
+          "break_even_fee_bp_per_side": 0.4299225183619373,
+          "net_mean_bp_by_tier": {
+            "retail_taker": -19.140154963276125,
+            "retail_taker_bnb": -14.140154963276125,
+            "vip_taker": -7.140154963276125,
+            "maker": -1.1401549632761254,
+            "zero": 0.8598450367238746
+          },
+          "net_mean_bp_fee_rate": -19.140154963276125,
+          "net_total_bp_fee_rate": -7024.436871522338,
+          "net_win_rate_fee_rate": 0.0
+        }
+      },
+      "test_legacy_0.8": {
+        "50": {
+          "n_trades": 63,
+          "skipped_boundary": 0,
+          "skipped_no_room": 0,
+          "n_long": 34,
+          "n_short": 29,
+          "avg_hold_rows": 48.285714285714285,
+          "forced_exits": 59,
+          "signal_exits": 4,
+          "segment_cut_exits": 0,
+          "gross_win_rate": 0.5555555555555556,
+          "gross_mean_bp": -0.2574687831121447,
+          "gross_total_bp": -16.220533336065117,
+          "per_trade_std_bp": 5.537768206081532,
+          "per_trade_mean_over_std": -0.0464932394298112,
+          "cumsum_drawdown_bp": -55.202524869608524,
+          "gross_mean_ci95_bp": [
+            -1.1330075459403608,
+            0.8286077450376825
+          ],
+          "t_stat": -0.36902864753118875,
+          "break_even_fee_bp_per_side": -0.12873439155607236,
+          "net_mean_bp_by_tier": {
+            "retail_taker": -20.257468783112145,
+            "retail_taker_bnb": -15.257468783112145,
+            "vip_taker": -8.257468783112145,
+            "maker": -2.2574687831121447,
+            "zero": -0.2574687831121447
+          },
+          "net_mean_bp_fee_rate": -20.257468783112145,
+          "net_total_bp_fee_rate": -1276.220533336065,
+          "net_win_rate_fee_rate": 0.0
+        },
+        "100": {
+          "n_trades": 48,
+          "skipped_boundary": 0,
+          "skipped_no_room": 0,
+          "n_long": 26,
+          "n_short": 22,
+          "avg_hold_rows": 91.45833333333333,
+          "forced_exits": 39,
+          "signal_exits": 9,
+          "segment_cut_exits": 0,
+          "gross_win_rate": 0.5833333333333334,
+          "gross_mean_bp": -0.383969826316875,
+          "gross_total_bp": -18.43055166321,
+          "per_trade_std_bp": 6.07001286546013,
+          "per_trade_mean_over_std": -0.06325683896022,
+          "cumsum_drawdown_bp": -62.70095625843618,
+          "gross_mean_ci95_bp": [
+            -1.6887670941190784,
+            0.9643010556696006
+          ],
+          "t_stat": -0.43825623602121383,
+          "break_even_fee_bp_per_side": -0.1919849131584375,
+          "net_mean_bp_by_tier": {
+            "retail_taker": -20.383969826316875,
+            "retail_taker_bnb": -15.383969826316875,
+            "vip_taker": -8.383969826316875,
+            "maker": -2.383969826316875,
+            "zero": -0.383969826316875
+          },
+          "net_mean_bp_fee_rate": -20.383969826316875,
+          "net_total_bp_fee_rate": -978.43055166321,
+          "net_win_rate_fee_rate": 0.0
+        },
+        "400": {
+          "n_trades": 39,
+          "skipped_boundary": 0,
+          "skipped_no_room": 0,
+          "n_long": 19,
+          "n_short": 20,
+          "avg_hold_rows": 317.79487179487177,
+          "forced_exits": 25,
+          "signal_exits": 14,
+          "segment_cut_exits": 0,
+          "gross_win_rate": 0.5128205128205128,
+          "gross_mean_bp": -0.06180570731427385,
+          "gross_total_bp": -2.41042258525668,
+          "per_trade_std_bp": 10.042553664134568,
+          "per_trade_mean_over_std": -0.006154381582744577,
+          "cumsum_drawdown_bp": -68.24037965891188,
+          "gross_mean_ci95_bp": [
+            -1.2888967914016027,
+            1.9640695325267306
+          ],
+          "t_stat": -0.03843410066561985,
+          "break_even_fee_bp_per_side": -0.030902853657136926,
+          "net_mean_bp_by_tier": {
+            "retail_taker": -20.061805707314274,
+            "retail_taker_bnb": -15.061805707314274,
+            "vip_taker": -8.061805707314274,
+            "maker": -2.061805707314274,
+            "zero": -0.06180570731427385
+          },
+          "net_mean_bp_fee_rate": -20.061805707314274,
+          "net_total_bp_fee_rate": -782.4104225852567,
+          "net_win_rate_fee_rate": 0.0
+        }
+      }
+    },
+    "2": {
+      "val_grid_hold": 50,
+      "val_grid": {
+        "0.5": {
+          "n_trades": 761,
+          "skipped_boundary": 0,
+          "skipped_no_room": 0,
+          "n_long": 277,
+          "n_short": 484,
+          "avg_hold_rows": 42.57293035479632,
+          "forced_exits": 553,
+          "signal_exits": 208,
+          "segment_cut_exits": 0,
+          "gross_win_rate": 0.557161629434954,
+          "gross_mean_bp": 0.5846414089824784,
+          "gross_total_bp": 444.91211223566603,
+          "per_trade_std_bp": 1.555459454209196,
+          "per_trade_mean_over_std": 0.3758641264485504,
+          "cumsum_drawdown_bp": -38.742241971782306,
+          "gross_mean_ci95_bp": [
+            0.4429667455369635,
+            0.7059594197444483
+          ],
+          "t_stat": 10.368673657718194,
+          "break_even_fee_bp_per_side": 0.2923207044912392,
+          "net_mean_bp_by_tier": {
+            "retail_taker": -19.415358591017522,
+            "retail_taker_bnb": -14.415358591017522,
+            "vip_taker": -7.4153585910175215,
+            "maker": -1.4153585910175215,
+            "zero": 0.5846414089824784
+          },
+          "net_mean_bp_fee_rate": -19.415358591017522,
+          "net_total_bp_fee_rate": -14775.087887764334,
+          "net_win_rate_fee_rate": 0.0
+        },
+        "0.55": {
+          "n_trades": 553,
+          "skipped_boundary": 0,
+          "skipped_no_room": 0,
+          "n_long": 186,
+          "n_short": 367,
+          "avg_hold_rows": 44.24412296564195,
+          "forced_exits": 436,
+          "signal_exits": 117,
+          "segment_cut_exits": 0,
+          "gross_win_rate": 0.5623869801084991,
+          "gross_mean_bp": 0.5973058381261606,
+          "gross_total_bp": 330.3101284837668,
+          "per_trade_std_bp": 1.78135636084758,
+          "per_trade_mean_over_std": 0.33530957154578483,
+          "cumsum_drawdown_bp": -43.9549137924173,
+          "gross_mean_ci95_bp": [
+            0.39363807601679285,
+            0.7676914453023016
+          ],
+          "t_stat": 7.885123800545585,
+          "break_even_fee_bp_per_side": 0.2986529190630803,
+          "net_mean_bp_by_tier": {
+            "retail_taker": -19.40269416187384,
+            "retail_taker_bnb": -14.402694161873839,
+            "vip_taker": -7.402694161873839,
+            "maker": -1.4026941618738396,
+            "zero": 0.5973058381261606
+          },
+          "net_mean_bp_fee_rate": -19.40269416187384,
+          "net_total_bp_fee_rate": -10729.689871516233,
+          "net_win_rate_fee_rate": 0.0
+        },
+        "0.6": {
+          "n_trades": 328,
+          "skipped_boundary": 0,
+          "skipped_no_room": 0,
+          "n_long": 114,
+          "n_short": 214,
+          "avg_hold_rows": 44.951219512195124,
+          "forced_exits": 263,
+          "signal_exits": 65,
+          "segment_cut_exits": 0,
+          "gross_win_rate": 0.5701219512195121,
+          "gross_mean_bp": 0.6086419388162894,
+          "gross_total_bp": 199.6345559317429,
+          "per_trade_std_bp": 1.8215974342299572,
+          "per_trade_mean_over_std": 0.3341253821394298,
+          "cumsum_drawdown_bp": -27.810897178893285,
+          "gross_mean_ci95_bp": [
+            0.38914759350916966,
+            0.8190865828269027
+          ],
+          "t_stat": 6.051268039399757,
+          "break_even_fee_bp_per_side": 0.3043209694081447,
+          "net_mean_bp_by_tier": {
+            "retail_taker": -19.39135806118371,
+            "retail_taker_bnb": -14.39135806118371,
+            "vip_taker": -7.391358061183711,
+            "maker": -1.3913580611837106,
+            "zero": 0.6086419388162894
+          },
+          "net_mean_bp_fee_rate": -19.39135806118371,
+          "net_total_bp_fee_rate": -6360.365444068257,
+          "net_win_rate_fee_rate": 0.0
+        },
+        "0.65": {
+          "n_trades": 140,
+          "skipped_boundary": 0,
+          "skipped_no_room": 0,
+          "n_long": 65,
+          "n_short": 75,
+          "avg_hold_rows": 46.614285714285714,
+          "forced_exits": 114,
+          "signal_exits": 26,
+          "segment_cut_exits": 0,
+          "gross_win_rate": 0.5357142857142857,
+          "gross_mean_bp": 0.5248854928406091,
+          "gross_total_bp": 73.48396899768528,
+          "per_trade_std_bp": 2.923983285557255,
+          "per_trade_mean_over_std": 0.1795104286105986,
+          "cumsum_drawdown_bp": -47.42217210492211,
+          "gross_mean_ci95_bp": [
+            -0.19845046128624172,
+            1.0397589296471546
+          ],
+          "t_stat": 2.1239960351174187,
+          "break_even_fee_bp_per_side": 0.2624427464203046,
+          "net_mean_bp_by_tier": {
+            "retail_taker": -19.47511450715939,
+            "retail_taker_bnb": -14.475114507159391,
+            "vip_taker": -7.4751145071593905,
+            "maker": -1.475114507159391,
+            "zero": 0.5248854928406091
+          },
+          "net_mean_bp_fee_rate": -19.47511450715939,
+          "net_total_bp_fee_rate": -2726.516031002315,
+          "net_win_rate_fee_rate": 0.0
+        },
+        "0.7": {
+          "n_trades": 60,
+          "skipped_boundary": 0,
+          "skipped_no_room": 0,
+          "n_long": 36,
+          "n_short": 24,
+          "avg_hold_rows": 49.5,
+          "forced_exits": 57,
+          "signal_exits": 3,
+          "segment_cut_exits": 0,
+          "gross_win_rate": 0.55,
+          "gross_mean_bp": -0.28534973340699066,
+          "gross_total_bp": -17.12098400441944,
+          "per_trade_std_bp": 4.1921264152022655,
+          "per_trade_mean_over_std": -0.06806801731269424,
+          "cumsum_drawdown_bp": -53.18611126078444,
+          "gross_mean_ci95_bp": [
+            -2.1509053807998,
+            0.7029118662348247
+          ],
+          "t_stat": -0.5272525949228459,
+          "break_even_fee_bp_per_side": -0.14267486670349533,
+          "net_mean_bp_by_tier": {
+            "retail_taker": -20.285349733406992,
+            "retail_taker_bnb": -15.28534973340699,
+            "vip_taker": -8.28534973340699,
+            "maker": -2.2853497334069908,
+            "zero": -0.28534973340699066
+          },
+          "net_mean_bp_fee_rate": -20.285349733406992,
+          "net_total_bp_fee_rate": -1217.1209840044194,
+          "net_win_rate_fee_rate": 0.0
+        },
+        "0.75": {
+          "n_trades": 17,
+          "skipped_boundary": 0,
+          "skipped_no_room": 0,
+          "n_long": 14,
+          "n_short": 3,
+          "avg_hold_rows": 49.64705882352941,
+          "forced_exits": 16,
+          "signal_exits": 1,
+          "segment_cut_exits": 0,
+          "gross_win_rate": 0.8235294117647058,
+          "gross_mean_bp": 1.2007058665603554,
+          "gross_total_bp": 20.41199973152604,
+          "per_trade_std_bp": 3.340385886735578,
+          "per_trade_mean_over_std": 0.35945124523734473,
+          "cumsum_drawdown_bp": -12.066699472433953,
+          "gross_mean_ci95_bp": [
+            1.2007058665603556,
+            1.2007058665603556
+          ],
+          "t_stat": 1.4820554513733692,
+          "break_even_fee_bp_per_side": 0.6003529332801777,
+          "net_mean_bp_by_tier": {
+            "retail_taker": -18.799294133439645,
+            "retail_taker_bnb": -13.799294133439645,
+            "vip_taker": -6.799294133439645,
+            "maker": -0.7992941334396446,
+            "zero": 1.2007058665603554
+          },
+          "net_mean_bp_fee_rate": -18.799294133439645,
+          "net_total_bp_fee_rate": -319.58800026847393,
+          "net_win_rate_fee_rate": 0.0
+        },
+        "0.8": {
+          "n_trades": 7,
+          "skipped_boundary": 0,
+          "skipped_no_room": 0,
+          "n_long": 5,
+          "n_short": 2,
+          "avg_hold_rows": 50.0,
+          "forced_exits": 7,
+          "signal_exits": 0,
+          "segment_cut_exits": 0,
+          "gross_win_rate": 0.5714285714285714,
+          "gross_mean_bp": -0.3133694922467472,
+          "gross_total_bp": -2.1935864457272305,
+          "per_trade_std_bp": 2.633895768486761,
+          "per_trade_mean_over_std": -0.11897566182992343,
+          "cumsum_drawdown_bp": -7.765118438143514,
+          "gross_mean_ci95_bp": [
+            -0.3133694922467472,
+            -0.3133694922467472
+          ],
+          "t_stat": -0.3147800132712973,
+          "break_even_fee_bp_per_side": -0.1566847461233736,
+          "net_mean_bp_by_tier": {
+            "retail_taker": -20.313369492246746,
+            "retail_taker_bnb": -15.313369492246748,
+            "vip_taker": -8.313369492246748,
+            "maker": -2.313369492246747,
+            "zero": -0.3133694922467472
+          },
+          "net_mean_bp_fee_rate": -20.313369492246746,
+          "net_total_bp_fee_rate": -142.19358644572722,
+          "net_win_rate_fee_rate": 0.0
+        },
+        "0.85": {
+          "n_trades": 0,
+          "skipped_boundary": 0,
+          "skipped_no_room": 0
+        },
+        "0.9": {
+          "n_trades": 0,
+          "skipped_boundary": 0,
+          "skipped_no_room": 0
+        }
+      },
+      "selected_threshold": 0.6,
+      "selection_qualified": true,
+      "test_selected": {
+        "50": {
+          "n_trades": 484,
+          "skipped_boundary": 0,
+          "skipped_no_room": 0,
+          "n_long": 217,
+          "n_short": 267,
+          "avg_hold_rows": 41.45247933884298,
+          "forced_exits": 326,
+          "signal_exits": 158,
+          "segment_cut_exits": 0,
+          "gross_win_rate": 0.6012396694214877,
+          "gross_mean_bp": 0.7450418845140151,
+          "gross_total_bp": 360.6002721047833,
+          "per_trade_std_bp": 1.8229557619006274,
+          "per_trade_mean_over_std": 0.40869992573886094,
+          "cumsum_drawdown_bp": -12.819232479889806,
+          "gross_mean_ci95_bp": [
+            0.6264668930124233,
+            0.9076143252890586
+          ],
+          "t_stat": 8.991398366254941,
+          "break_even_fee_bp_per_side": 0.37252094225700755,
+          "net_mean_bp_by_tier": {
+            "retail_taker": -19.254958115485984,
+            "retail_taker_bnb": -14.254958115485985,
+            "vip_taker": -7.254958115485985,
+            "maker": -1.254958115485985,
+            "zero": 0.7450418845140151
+          },
+          "net_mean_bp_fee_rate": -19.254958115485984,
+          "net_total_bp_fee_rate": -9319.399727895217,
+          "net_win_rate_fee_rate": 0.0
+        },
+        "100": {
+          "n_trades": 383,
+          "skipped_boundary": 0,
+          "skipped_no_room": 0,
+          "n_long": 164,
+          "n_short": 219,
+          "avg_hold_rows": 70.29242819843343,
+          "forced_exits": 200,
+          "signal_exits": 183,
+          "segment_cut_exits": 0,
+          "gross_win_rate": 0.6214099216710183,
+          "gross_mean_bp": 0.9665494414354634,
+          "gross_total_bp": 370.1884360697825,
+          "per_trade_std_bp": 2.313859241711995,
+          "per_trade_mean_over_std": 0.4177217974246029,
+          "cumsum_drawdown_bp": -14.362699931451175,
+          "gross_mean_ci95_bp": [
+            0.7452757991473576,
+            1.2603367557910197
+          ],
+          "t_stat": 8.174976728817917,
+          "break_even_fee_bp_per_side": 0.4832747207177317,
+          "net_mean_bp_by_tier": {
+            "retail_taker": -19.033450558564535,
+            "retail_taker_bnb": -14.033450558564537,
+            "vip_taker": -7.033450558564537,
+            "maker": -1.0334505585645366,
+            "zero": 0.9665494414354634
+          },
+          "net_mean_bp_fee_rate": -19.033450558564535,
+          "net_total_bp_fee_rate": -7289.811563930218,
+          "net_win_rate_fee_rate": 0.0
+        },
+        "400": {
+          "n_trades": 288,
+          "skipped_boundary": 0,
+          "skipped_no_room": 0,
+          "n_long": 128,
+          "n_short": 160,
+          "avg_hold_rows": 158.45138888888889,
+          "forced_exits": 61,
+          "signal_exits": 227,
+          "segment_cut_exits": 0,
+          "gross_win_rate": 0.6180555555555556,
+          "gross_mean_bp": 1.3188677593878975,
+          "gross_total_bp": 379.83391470371447,
+          "per_trade_std_bp": 4.118572948901659,
+          "per_trade_mean_over_std": 0.32022445049555653,
+          "cumsum_drawdown_bp": -42.06813675655771,
+          "gross_mean_ci95_bp": [
+            1.0100447752427726,
+            1.7228887023063846
+          ],
+          "t_stat": 5.434389130731454,
+          "break_even_fee_bp_per_side": 0.6594338796939487,
+          "net_mean_bp_by_tier": {
+            "retail_taker": -18.6811322406121,
+            "retail_taker_bnb": -13.681132240612103,
+            "vip_taker": -6.6811322406121025,
+            "maker": -0.6811322406121025,
+            "zero": 1.3188677593878975
+          },
+          "net_mean_bp_fee_rate": -18.6811322406121,
+          "net_total_bp_fee_rate": -5380.166085296286,
+          "net_win_rate_fee_rate": 0.0
+        }
+      },
+      "test_legacy_0.8": {
+        "50": {
+          "n_trades": 2,
+          "skipped_boundary": 0,
+          "skipped_no_room": 0,
+          "n_long": 2,
+          "n_short": 0,
+          "avg_hold_rows": 50.0,
+          "forced_exits": 2,
+          "signal_exits": 0,
+          "segment_cut_exits": 0,
+          "gross_win_rate": 0.0,
+          "gross_mean_bp": -0.5810973830694779,
+          "gross_total_bp": -1.1621947661389558,
+          "per_trade_std_bp": 0.7006717426782747,
+          "per_trade_mean_over_std": -0.8293432540154522,
+          "cumsum_drawdown_bp": -1.0765471237030817,
+          "gross_mean_ci95_bp": [
+            -0.5810973830694779,
+            -0.5810973830694779
+          ],
+          "t_stat": -1.1728684776912872,
+          "break_even_fee_bp_per_side": -0.29054869153473895,
+          "net_mean_bp_by_tier": {
+            "retail_taker": -20.581097383069476,
+            "retail_taker_bnb": -15.581097383069478,
+            "vip_taker": -8.581097383069478,
+            "maker": -2.581097383069478,
+            "zero": -0.5810973830694779
+          },
+          "net_mean_bp_fee_rate": -20.581097383069476,
+          "net_total_bp_fee_rate": -41.16219476613895,
+          "net_win_rate_fee_rate": 0.0
+        },
+        "100": {
+          "n_trades": 2,
+          "skipped_boundary": 0,
+          "skipped_no_room": 0,
+          "n_long": 2,
+          "n_short": 0,
+          "avg_hold_rows": 100.0,
+          "forced_exits": 2,
+          "signal_exits": 0,
+          "segment_cut_exits": 0,
+          "gross_win_rate": 1.0,
+          "gross_mean_bp": 1.5678860951439346,
+          "gross_total_bp": 3.1357721902878692,
+          "per_trade_std_bp": 0.6594840556081143,
+          "per_trade_mean_over_std": 2.3774435209023776,
+          "cumsum_drawdown_bp": 0.0,
+          "gross_mean_ci95_bp": [
+            1.5678860951439346,
+            1.5678860951439346
+          ],
+          "t_stat": 3.362212871036186,
+          "break_even_fee_bp_per_side": 0.7839430475719673,
+          "net_mean_bp_by_tier": {
+            "retail_taker": -18.432113904856067,
+            "retail_taker_bnb": -13.432113904856065,
+            "vip_taker": -6.432113904856065,
+            "maker": -0.4321139048560654,
+            "zero": 1.5678860951439346
+          },
+          "net_mean_bp_fee_rate": -18.432113904856067,
+          "net_total_bp_fee_rate": -36.86422780971213,
+          "net_win_rate_fee_rate": 0.0
+        },
+        "400": {
+          "n_trades": 2,
+          "skipped_boundary": 0,
+          "skipped_no_room": 0,
+          "n_long": 2,
+          "n_short": 0,
+          "avg_hold_rows": 400.0,
+          "forced_exits": 2,
+          "signal_exits": 0,
+          "segment_cut_exits": 0,
+          "gross_win_rate": 1.0,
+          "gross_mean_bp": 3.4349378563498005,
+          "gross_total_bp": 6.869875712699601,
+          "per_trade_std_bp": 2.0575162584672197,
+          "per_trade_mean_over_std": 1.6694584269816237,
+          "cumsum_drawdown_bp": 0.0,
+          "gross_mean_ci95_bp": [
+            3.4349378563498005,
+            3.4349378563498005
+          ],
+          "t_stat": 2.360970749255466,
+          "break_even_fee_bp_per_side": 1.7174689281749003,
+          "net_mean_bp_by_tier": {
+            "retail_taker": -16.5650621436502,
+            "retail_taker_bnb": -11.565062143650199,
+            "vip_taker": -4.5650621436501995,
+            "maker": 1.4349378563498005,
+            "zero": 3.4349378563498005
+          },
+          "net_mean_bp_fee_rate": -16.5650621436502,
+          "net_total_bp_fee_rate": -33.1301242873004,
+          "net_win_rate_fee_rate": 0.0
+        }
+      }
+    }
+  },
+  "aggregate": {
+    "selected_threshold": {
+      "mean": 0.6333333333333333,
+      "std": 0.05773502691896256,
+      "n": 3
+    },
+    "test_selected": {
+      "50": {
+        "n_trades": {
+          "mean": 508.0,
+          "std": 46.861498055439924,
+          "n": 3
+        },
+        "gross_mean_bp": {
+          "mean": 0.6266667021540507,
+          "std": 0.10298023098861858,
+          "n": 3
+        },
+        "gross_win_rate": {
+          "mean": 0.5661125337317793,
+          "std": 0.03097729896434163,
+          "n": 3
+        },
+        "break_even_fee_bp_per_side": {
+          "mean": 0.31333335107702537,
+          "std": 0.05149011549430929,
+          "n": 3
+        }
+      },
+      "100": {
+        "n_trades": {
+          "mean": 415.0,
+          "std": 36.66060555964672,
+          "n": 3
+        },
+        "gross_mean_bp": {
+          "mean": 0.7665802416108706,
+          "std": 0.17465511950874865,
+          "n": 3
+        },
+        "gross_win_rate": {
+          "mean": 0.5873618207821864,
+          "std": 0.030471329612212453,
+          "n": 3
+        },
+        "break_even_fee_bp_per_side": {
+          "mean": 0.3832901208054353,
+          "std": 0.08732755975437433,
+          "n": 3
+        }
+      },
+      "400": {
+        "n_trades": {
+          "mean": 333.0,
+          "std": 40.63249930782009,
+          "n": 3
+        },
+        "gross_mean_bp": {
+          "mean": 0.9830325595972275,
+          "std": 0.2942613478767164,
+          "n": 3
+        },
+        "gross_win_rate": {
+          "mean": 0.5726883535522088,
+          "std": 0.03935763597748562,
+          "n": 3
+        },
+        "break_even_fee_bp_per_side": {
+          "mean": 0.49151627979861373,
+          "std": 0.1471306739383582,
+          "n": 3
+        }
+      }
+    },
+    "test_legacy_0.8": {
+      "50": {
+        "n_trades": {
+          "mean": 80.66666666666667,
+          "std": 88.82754827942361,
+          "n": 3
+        },
+        "gross_mean_bp": {
+          "mean": -0.11161827581475137,
+          "std": 0.5569172008353048,
+          "n": 3
+        },
+        "gross_win_rate": {
+          "mean": 0.36409290646578785,
+          "std": 0.3154542726742558,
+          "n": 3
+        },
+        "break_even_fee_bp_per_side": {
+          "mean": -0.05580913790737568,
+          "std": 0.2784586004176524,
+          "n": 3
+        }
+      },
+      "100": {
+        "n_trades": {
+          "mean": 63.666666666666664,
+          "std": 70.81195755896975,
+          "n": 3
+        },
+        "gross_mean_bp": {
+          "mean": 0.5067330433518097,
+          "std": 0.9870285370620456,
+          "n": 3
+        },
+        "gross_win_rate": {
+          "mean": 0.7169030732860521,
+          "std": 0.24529892470886094,
+          "n": 3
+        },
+        "break_even_fee_bp_per_side": {
+          "mean": 0.25336652167590484,
+          "std": 0.4935142685310228,
+          "n": 3
+        }
+      },
+      "400": {
+        "n_trades": {
+          "mean": 46.333333333333336,
+          "std": 48.41831609353358,
+          "n": 3
+        },
+        "gross_mean_bp": {
+          "mean": 1.2109949808518312,
+          "std": 1.9326943583759861,
+          "n": 3
+        },
+        "gross_win_rate": {
+          "mean": 0.6743415314843886,
+          "std": 0.2820315408158993,
+          "n": 3
+        },
+        "break_even_fee_bp_per_side": {
+          "mean": 0.6054974904259156,
+          "std": 0.9663471791879931,
+          "n": 3
+        }
+      }
+    }
+  }
+}
