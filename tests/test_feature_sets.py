@@ -67,4 +67,25 @@ def test_core3_ofi_slices_six_columns_in_order(data_dir):
 def test_core3_and_all6_indices_unchanged():
     assert T.feature_indices("all6") == [0, 1, 2, 3, 4, 5]
     assert T.feature_indices("core3") == [0, 2, 4]
-    assert FEATURE_COLUMNS[:6] == FEATURE_SETS["all6"] and FEATURE_COLUMNS[6:] == ["ofi_l1", "ofi_l2_5", "ofi_l1_sum10"]
+    assert FEATURE_COLUMNS[:6] == FEATURE_SETS["all6"] and FEATURE_COLUMNS[6:] == ["ofi_l1", "ofi_l2_5", "ofi_l1_sum10", "ofi_int", "ofi_int_sum10"]
+
+
+def test_core3_ofi_int_slices_five_columns_in_order(data_dir):
+    d, X = data_dir
+    names = ["mid_return", "order_imbalance", "depth_imbalance", "ofi_int", "ofi_int_sum10"]
+    assert FEATURE_SETS["core3_ofi_int"] == names
+    assert T.num_features("core3_ofi_int") == 5
+    cols = [FEATURE_COLUMNS.index(c) for c in names]
+    assert cols == T.feature_indices("core3_ofi_int")
+    ds = T.LOBDataset("train", "smoothed", d, "core3_ofi_int")
+    assert tuple(ds[1][0].shape) == (12, 5)
+    assert np.array_equal(ds[1][0].numpy(), X[1][:, cols])
+
+
+def test_existing_feature_sets_unchanged():
+    assert len(FEATURE_COLUMNS) == 11
+    assert FEATURE_COLUMNS[:6] == FEATURE_SETS["all6"]
+    assert FEATURE_COLUMNS[6:9] == ["ofi_l1", "ofi_l2_5", "ofi_l1_sum10"]
+    assert FEATURE_COLUMNS[9:] == ["ofi_int", "ofi_int_sum10"]
+    assert FEATURE_SETS["core3"] == ["mid_return", "order_imbalance", "depth_imbalance"]
+    assert FEATURE_SETS["core3_ofi"] == FEATURE_SETS["core3"] + ["ofi_l1", "ofi_l2_5", "ofi_l1_sum10"]

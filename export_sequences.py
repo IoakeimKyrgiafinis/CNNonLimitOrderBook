@@ -18,7 +18,7 @@ c2 = int(N * (TRAIN_FRAC + VAL_FRAC)).
     test : s >= c2                     (embargo after c2)
 PURGE_ROWS = max(HORIZONS) + 1 (config), so even the longest label's window stays in its block.
 
-Features: DB_FEATURE_COLUMNS come from lob_features; OFI_FEATURE_COLUMNS (order-flow imbalance,
+Features: DB_FEATURE_COLUMNS come from lob_features; OFI_FEATURE_COLUMNS (order-flow imbalance + integrated OFI,
 see config.py) are computed here in numpy from the raw book levels 1..OFI_LEVELS of lob_snapshots.
 X holds all of FEATURE_COLUMNS = DB features + OFI features.
 
@@ -48,7 +48,7 @@ from config import (
     DB_CONFIG, SYMBOL, SEQ_LEN, K_WINDOW, LABEL_THRESHOLD, GAP_UPDATE_IDS,
     LABEL_MODES, TRAIN_FRAC, VAL_FRAC, FEATURE_COLUMNS, NUM_FEATURES, DATA_DIR,
     HORIZONS, HORIZON_LABELS, ALL_LABELS, COST_FEE_BP_PER_SIDE, PURGE_ROWS,
-    DB_FEATURE_COLUMNS, OFI_FEATURE_COLUMNS, OFI_LEVELS, OFI_CLIP, OFI_SUM_WINDOW,
+    DB_FEATURE_COLUMNS, OFI_BASE_COLUMNS, OFI_INT_COLUMNS, OFI_LEVELS, OFI_CLIP, OFI_SUM_WINDOW,
 )
 
 SPLITS = ("train", "val", "test")
@@ -260,7 +260,7 @@ def ofi_features(bid_p, bid_q, ask_p, ask_q, segment_id, clip: float = OFI_CLIP,
     A zero denominator gives 0 for that row (counted). The first row of each segment is NaN in all
     three columns. Everything is clipped to [-clip, clip] (the sum is clipped after summing the
     clipped ofi_l1 values).
-    Returns (features [N, 3] float64 in OFI_FEATURE_COLUMNS order, info dict) where info holds the
+    Returns (features [N, 3] float64 in OFI_BASE_COLUMNS order, info dict) where info holds the
     unclipped values ("raw", [N, 3]; ofi_l1_sum10 raw = sum of the clipped ofi_l1) and
     "zero_denominator" {column: count}.
     """
@@ -293,6 +293,74 @@ def ofi_features(bid_p, bid_q, ask_p, ask_q, segment_id, clip: float = OFI_CLIP,
 
     raw = np.column_stack([l1, l25, sum10])
     return np.clip(raw, -clip, clip), {"raw": raw, "zero_denominator": {"ofi_l1": z1, "ofi_l2_5": z25}}
+
+
+def ofi_norm_levels(bid_p, bid_q, ask_p, ask_q, segment_id, clip: float = OFI_CLIP) -> np.ndarray:
+    """
+    Per-level normalised OFI n_i(t) = e_i(t) / (Qb_i(t-1) + Qa_i(t-1)), float64 [N, L], clipped to
+    [-clip, clip]. Same rules as ofi_l1: NaN at segment starts, 0 for a zero denominator.
+    Arguments are float64 [N, L] (level 1 first).
+    """
+    bp, bq, ap, aq = (np.asarray(a, dtype=np.float64) for a in (bid_p, bid_q, ask_p, ask_q))
+    n, n_lev = bp.shape
+    start = segment_start_mask(segment_id)
+    e = np.column_stack([ofi_level(bp[:, i], bq[:, i], ap[:, i], aq[:, i]) for i in range(n_lev)])
+    depth_prev = np.full((n, n_lev), np.nan)
+    depth_prev[1:] = bq[:-1] + aq[:-1]
+    zero = (depth_prev == 0) & ~start[:, None]
+    with np.errstate(invalid="ignore", divide="ignore"):
+        out = np.where(zero, 0.0, e / depth_prev)
+    out[start] = np.nan
+    return np.clip(out, -clip, clip)
+
+
+def fit_ofi_pca(norm_levels, train_row_mask):
+    """
+    First principal component of the per-level OFIs (Cont, Cucuringu & Zhang 2023), fitted on the
+    rows where train_row_mask is True (and all levels are finite) only. The rows are centred with
+    their own mean; PC1 = eigenvector of the largest eigenvalue of the covariance matrix.
+    Weights: sign chosen so that sum(w) > 0, then divided by their L1 norm.
+    Returns (weights [L], explained_share) with explained_share = lambda_1 / sum(lambda).
+    """
+    x = np.asarray(norm_levels, dtype=np.float64)
+    rows = np.asarray(train_row_mask, dtype=bool) & np.isfinite(x).all(axis=1)
+    if rows.sum() < 2:
+        raise ValueError("too few training rows to fit the OFI PCA")
+    xc = x[rows] - x[rows].mean(axis=0)
+    cov = xc.T @ xc / len(xc)
+    vals, vecs = np.linalg.eigh(cov)             # ascending eigenvalues
+    w = vecs[:, -1]
+    if w.sum() < 0:
+        w = -w
+    w = w / np.abs(w).sum()
+    total = vals.sum()
+    return w, float(vals[-1] / total) if total > 0 else float("nan")
+
+
+def integrated_ofi(norm_levels, weights, segment_id, clip: float = OFI_CLIP,
+                   sum_window: int = OFI_SUM_WINDOW) -> np.ndarray:
+    """
+    Integrated OFI features [N, 2] float64 in OFI_INT_COLUMNS order:
+        ofi_int       = sum_i w_i * n_i(t)
+        ofi_int_sum10 = sum of ofi_int over rows t-sum_window+1 .. t inside the segment of t
+                        (only past rows; partial near a segment start, never reads another segment),
+                        clipped to [-clip, clip]
+    Both are NaN at segment starts (n_i is NaN there). ofi_int needs no clipping: |w|_1 = 1 and
+    |n_i| <= clip.
+    """
+    n_lev = np.asarray(norm_levels, dtype=np.float64)
+    w = np.asarray(weights, dtype=np.float64)
+    n = len(n_lev)
+    start = segment_start_mask(segment_id)
+    ofi_int = n_lev @ w
+    ofi_int[start] = np.nan
+    cs = np.concatenate([[0.0], np.cumsum(np.nan_to_num(ofi_int, nan=0.0))])
+    t = np.arange(n, dtype=np.int64)
+    seg_first = np.maximum.accumulate(np.where(start, t, 0))
+    lo = np.maximum(t - sum_window + 1, seg_first)
+    sum10 = cs[t + 1] - cs[lo]
+    sum10[start] = np.nan
+    return np.column_stack([ofi_int, np.clip(sum10, -clip, clip)])
 
 
 STD_FLOOR = 1e-12
@@ -428,9 +496,9 @@ def build_and_save(data: np.ndarray, data_dir: str = DATA_DIR, verbose: bool = T
     segment_id = np.where(np.isnan(seg_raw), -1, seg_raw).astype(np.int64)
     ofi, ofi_info = ofi_features(book[:, 0:L], book[:, L:2 * L], book[:, 2 * L:3 * L], book[:, 3 * L:4 * L],
                                  segment_id)
-    feats64 = np.column_stack([db_feats, ofi])                       # [N, NUM_FEATURES] = FEATURE_COLUMNS
-    assert feats64.shape[1] == NUM_FEATURES
-    mid_return_isnull = np.isnan(feats64[:, FEATURE_COLUMNS.index("mid_return")])
+    norm_levels = ofi_norm_levels(book[:, 0:L], book[:, L:2 * L], book[:, 2 * L:3 * L], book[:, 3 * L:4 * L],
+                                  segment_id)
+    mid_return_isnull = np.isnan(db_feats[:, DB_FEATURE_COLUMNS.index("mid_return")])
     labels = {mode: label_cols[:, j] for j, mode in enumerate(LABEL_MODES)}
     labels.update(horizon_labels(mid_price, bid_price_1, ask_price_1, segment_id))
     assert tuple(labels) == tuple(ALL_LABELS)
@@ -451,17 +519,29 @@ def build_and_save(data: np.ndarray, data_dir: str = DATA_DIR, verbose: bool = T
     drops = split_drop_counts(valid_ends, n)
     c1, c2 = cut_points(n)
 
+    # integrated OFI: PCA weights fitted on the rows inside training windows only (same rows as the scaler)
+    train_rows = train_window_rows(splits["train"], SEQ_LEN, n)
+    pca_w, pca_share = fit_ofi_pca(norm_levels, train_rows)
+    ofi_int = integrated_ofi(norm_levels, pca_w, segment_id)
+    train_idx = np.flatnonzero(train_rows)
+    ofi_int_info = {
+        "weights": pca_w.tolist(), "explained_variance_share_pc1": pca_share,
+        "levels": OFI_LEVELS, "fit_on": "rows covered by train windows only (finite rows)",
+        "n_train_rows": int(train_rows.sum()), "train_row_range": [int(train_idx[0]), int(train_idx[-1])],
+    }
+    feats64 = np.column_stack([db_feats, ofi, ofi_int])              # [N, NUM_FEATURES] = FEATURE_COLUMNS
+    assert feats64.shape[1] == NUM_FEATURES
+
     # standardise with statistics from the rows inside training windows only
     scaler = fit_scaler(feats64, splits["train"], SEQ_LEN)
     features = apply_scaler(feats64, scaler["mean"], scaler["std"])   # float32 [N, F]
 
     # OFI diagnostics over the rows covered by training windows (same rows the scaler uses)
-    train_rows = train_window_rows(splits["train"], SEQ_LEN, n)
-    ofi_stats = {"columns": list(OFI_FEATURE_COLUMNS), "levels": OFI_LEVELS, "clip": OFI_CLIP,
+    ofi_stats = {"columns": list(OFI_BASE_COLUMNS), "levels": OFI_LEVELS, "clip": OFI_CLIP,
                  "sum_window": OFI_SUM_WINDOW,
                  "zero_denominator_rows": ofi_info["zero_denominator"],
                  "n_train_rows": int(train_rows.sum()), "train_rows": {}}
-    for j, name in enumerate(OFI_FEATURE_COLUMNS):
+    for j, name in enumerate(OFI_BASE_COLUMNS):
         raw = ofi_info["raw"][train_rows, j]
         raw = raw[np.isfinite(raw)]
         ofi_stats["train_rows"][name] = {
@@ -480,6 +560,7 @@ def build_and_save(data: np.ndarray, data_dir: str = DATA_DIR, verbose: bool = T
             "std": scaler["std"].tolist(),
             "n_rows_used": scaler["n_rows_used"],
             "row_range_used": scaler["row_range_used"],
+            "ofi_int": ofi_int_info,
         }, f, indent=2)
     with open(scaler_path, "rb") as f:
         scaler_sha256 = hashlib.sha256(f.read()).hexdigest()
@@ -556,6 +637,7 @@ def build_and_save(data: np.ndarray, data_dir: str = DATA_DIR, verbose: bool = T
                                            for nm in SPLITS},
         },
         "ofi": ofi_stats,
+        "ofi_int": ofi_int_info,
         "scaler": {
             "file": "scaler.json",
             "sha256": scaler_sha256,

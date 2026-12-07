@@ -69,7 +69,18 @@ The model beats every baseline on balanced accuracy and macro-F1, but only narro
 - **Cost-aware labels** ("UP only if buying at the ask and selling at the bid later beats the 2 bp maker round trip"). The model was rarely confident enough to trade them: most variants made under 50 validation trades.
 - **Smaller model, fewer windows.** Training on every 10th window, or with a model half the size, gave about the same results. The heavily overlapping windows carry little extra information, and every run is at its best after 1–2 epochs.
 - **Bid/ask fills.** The spread is one tick ($0.01, about 0.0015 bp) in 99.9% of rows, so crossing it costs almost nothing. The fee is the barrier, not the spread.
-- **Order-flow imbalance (OFI).** Added the change in best-quote volume between updates (Cont, Kukanov & Stoikov 2014), at level 1, levels 2–5, and summed over the last second. On validation it lowered macro-F1 on both the 5 s label (0.49 to 0.48) and the 30 s label (0.43 to 0.40), and the 30 s edge fell from +1.16 to +0.74 bp per trade. Logistic regression gained almost nothing from it either. Because it lost on validation, it was never run on test. Most likely the imbalance snapshots already carry this information at a 100 ms update rate. The features stay available as `--feature-set core3_ofi`.
+- **Order-flow imbalance (OFI).** Added the change in best-quote volume between updates (Cont, Kukanov & Stoikov 2014), at level 1, levels 2–5, and summed over the last second. On validation it lowered macro-F1 on both the 5 s label (0.49 to 0.48) and the 30 s label (0.43 to 0.40), and the 30 s edge fell from +1.16 to +0.74 bp per trade. Logistic regression gained almost nothing from it either. Because it lost on validation, it was never run on test. Most likely the imbalance snapshots already carry this information at a 100 ms update rate. The features stay available as `--feature-set core3_ofi`. A combined version across levels 1–5, weighted by the first principal component fitted on training rows (Cont, Cucuringu & Zhang 2023), did no better: macro-F1 0.49 to 0.48 at 5 s and 0.43 to 0.41 at 30 s. The component explains only 53% of the variance here, against over 80% in that paper, and puts most of its weight on levels 4–5, which suggests that deeper-level volume changes in 100 ms snapshots are mostly noise (`--feature-set core3_ofi_int`).
+
+## Related work
+
+The results here line up with what published work finds about deep learning on order books:
+
+- **Benchmarks don't hold up on new data.** LOBCAST (Prata et al., *Artificial Intelligence Review*, 2024; [arXiv 2308.01915](https://arxiv.org/abs/2308.01915)) retested about fifteen published order-book models. The best do well on the standard FI-2010 dataset, which uses the same smoothed label as this project's first version, but their performance drops sharply on unseen market data.
+- **Forecast accuracy isn't a tradeable signal.** Briola et al., "Deep Limit Order Book Forecasting" ([arXiv 2403.09267](https://arxiv.org/abs/2403.09267)), argue that high forecasting power doesn't necessarily become a profitable trade, and judge forecasts by whether they capture complete transactions. Here, the model with the best accuracy (smoothed label) had the weakest trades.
+- **Inputs matter more than architecture.** Wang (2025), "Better Inputs Matter More Than Stacking Another Hidden Layer" ([arXiv 2506.05764](https://arxiv.org/abs/2506.05764)), reaches this conclusion on crypto order books. Here, logistic regression on the last row came within a few points of the CNN + Transformer.
+- **High crypto accuracy figures are usually before costs.** Jha et al. ([arXiv 2010.01241](https://arxiv.org/abs/2010.01241)) report 71% accuracy on 2-second Bitcoin moves, and another study reports 78% on BTC-USD mid-price direction, using the fee as a trading threshold ([arXiv 2003.00803](https://arxiv.org/abs/2003.00803)). This project's cost-aware label follows the same idea.
+- **Order-flow imbalance.** Cont, Kukanov & Stoikov (2014) introduced order-flow imbalance (OFI); Cont, Cucuringu & Zhang (*Quantitative Finance*, 2023; [arXiv 2112.13213](https://arxiv.org/abs/2112.13213)) combine it across book levels with a principal component. Both versions were tried here (see What didn't help).
+- **Where profit might come from instead.** "The Market Maker's Dilemma" ([arXiv 2502.18625](https://arxiv.org/abs/2502.18625)) runs a live experiment on the Binance Bitcoin perpetual. It shows resting maker orders get filled exactly when the price is about to move against them, and uses a prediction signal to decide when to post. Using this model as such a filter, rather than to cross the spread, is the natural next project. It would need trade-level data to simulate fills, which this project doesn't record.
 
 ## Data
 
@@ -124,7 +135,7 @@ uv run python export_sequences.py
 uv run python sweep.py --feature-set core3                                   # validation only
 uv run python final.py --config from_mid_h300_core3_base_s1_L100 --seeds 0 1 2  # test, once
 
-uv run pytest                        # 80 tests
+uv run pytest                        # 89 tests
 ```
 
 ## Tech stack

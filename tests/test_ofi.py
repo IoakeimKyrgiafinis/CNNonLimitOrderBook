@@ -5,8 +5,9 @@ Order-flow imbalance features (synthetic arrays, no database).
 import numpy as np
 import pytest
 
-from config import OFI_CLIP, OFI_FEATURE_COLUMNS, OFI_LEVELS
-from export_sequences import ofi_features, ofi_level, segment_start_mask
+from config import OFI_BASE_COLUMNS, OFI_CLIP, OFI_FEATURE_COLUMNS, OFI_INT_COLUMNS, OFI_LEVELS
+from export_sequences import (fit_ofi_pca, integrated_ofi, ofi_features, ofi_level, ofi_norm_levels,
+                              segment_start_mask)
 
 
 def e1(bid_p, bid_q, ask_p, ask_q):
@@ -145,7 +146,108 @@ def test_sum10_never_crosses_segment_boundary_and_is_a_past_window():
 
 
 def test_feature_column_order():
-    assert OFI_FEATURE_COLUMNS == ["ofi_l1", "ofi_l2_5", "ofi_l1_sum10"]
+    assert OFI_BASE_COLUMNS == ["ofi_l1", "ofi_l2_5", "ofi_l1_sum10"]
+    assert OFI_INT_COLUMNS == ["ofi_int", "ofi_int_sum10"]
+    assert OFI_FEATURE_COLUMNS == OFI_BASE_COLUMNS + OFI_INT_COLUMNS
     bp, bq, ap, aq = book(3)
     f, _ = ofi_features(bp, bq, ap, aq, np.zeros(3, dtype=int))
-    assert f.shape == (3, len(OFI_FEATURE_COLUMNS))
+    assert f.shape == (3, len(OFI_BASE_COLUMNS))
+
+
+# (d) integrated OFI (first principal component of the per-level OFIs)
+
+def synth_levels(n=400, seed=0, common=True):
+    """[N, 5] per-level OFIs: one shared signal (common) or independent noise per level."""
+    rng = np.random.default_rng(seed)
+    if common:
+        return np.tile(rng.normal(size=(n, 1)), (1, OFI_LEVELS))
+    return rng.normal(size=(n, OFI_LEVELS))
+
+
+def test_norm_levels_matches_ofi_l1_and_masks_segment_starts():
+    n = 30
+    seg = np.r_[np.zeros(12, dtype=int), np.ones(18, dtype=int)]
+    rng = np.random.default_rng(3)
+    bp, bq, ap, aq = book(n, bid_q1=rng.uniform(1, 4, n), ask_q1=rng.uniform(1, 4, n))
+    bq[:, 2] = rng.uniform(1, 4, n)
+    nl = ofi_norm_levels(bp, bq, ap, aq, seg)
+    f, _ = ofi_features(bp, bq, ap, aq, seg)
+    assert nl.shape == (n, OFI_LEVELS)
+    assert np.allclose(nl[:, 0], f[:, 0], equal_nan=True)
+    assert np.isnan(nl[[0, 12]]).all() and np.isfinite(nl[[1, 13]]).all()
+
+
+def test_pca_fit_uses_training_rows_only():
+    x = synth_levels(common=False)
+    x[:, 0] *= 3.0                                      # level 1 dominates the variance
+    mask = np.zeros(len(x), dtype=bool)
+    mask[:250] = True
+    w1, s1 = fit_ofi_pca(x, mask)
+    x2 = x.copy()
+    x2[250:] = np.random.default_rng(9).normal(size=(150, OFI_LEVELS)) * 50.0   # change val/test rows
+    x2[250:, 4] += 1e3
+    w2, s2 = fit_ofi_pca(x2, mask)
+    assert np.array_equal(w1, w2) and s1 == s2
+
+
+def test_pca_ignores_nan_rows_inside_training_mask():
+    x = synth_levels(common=False)
+    mask = np.ones(len(x), dtype=bool)
+    x_nan = x.copy()
+    x_nan[0] = np.nan                                   # a segment start
+    w_a, _ = fit_ofi_pca(x_nan, mask)
+    w_b, _ = fit_ofi_pca(x[1:], mask[1:])
+    assert np.allclose(w_a, w_b)
+
+
+def test_pca_identical_levels_give_equal_weights_and_full_variance():
+    x = synth_levels(common=True)
+    w, share = fit_ofi_pca(x, np.ones(len(x), dtype=bool))
+    assert np.allclose(w, 1.0 / OFI_LEVELS, atol=1e-8)
+    assert share == pytest.approx(1.0, abs=1e-8)
+
+
+def test_pca_sign_convention_and_l1_norm():
+    rng = np.random.default_rng(5)
+    base = rng.normal(size=(500, 1))
+    x = np.hstack([base * c for c in (1.0, 0.8, 0.6, 0.4, 0.2)]) + rng.normal(scale=0.05, size=(500, 5))
+    mask = np.ones(500, dtype=bool)
+    w, share = fit_ofi_pca(x, mask)
+    assert w.sum() > 0 and np.abs(w).sum() == pytest.approx(1.0)
+    assert share > 0.9
+    w_neg, _ = fit_ofi_pca(-x, mask)                    # flipping the data flips the raw eigenvector
+    assert np.allclose(w, w_neg) and w_neg.sum() > 0
+
+
+def test_integrated_ofi_is_weighted_sum_and_sum10_stays_in_segment():
+    n = 30
+    seg = np.r_[np.zeros(12, dtype=int), np.ones(18, dtype=int)]
+    rng = np.random.default_rng(1)
+    x = rng.normal(size=(n, OFI_LEVELS))
+    x[[0, 12]] = np.nan
+    w = np.array([0.4, 0.3, 0.15, 0.1, 0.05])
+    out = integrated_ofi(x, w, seg)
+    assert out.shape == (n, len(OFI_INT_COLUMNS))
+    assert np.isnan(out[[0, 12]]).all()
+    ok = np.setdiff1d(np.arange(n), [0, 12])
+    assert np.allclose(out[ok, 0], x[ok] @ w)
+    for t in ok:
+        start = 0 if t < 12 else 12
+        lo = max(t - 9, start)
+        assert out[t, 1] == pytest.approx(np.clip(np.nansum(out[lo:t + 1, 0]), -OFI_CLIP, OFI_CLIP))
+    assert out[21, 1] == pytest.approx(np.nansum(out[12:22, 0]))      # row 21 covers 12..21 only
+    # perturbing the first segment changes nothing in the second; later rows are not read (past window)
+    x2 = x.copy()
+    x2[:12] += 50.0
+    x2[22:] += 50.0
+    out2 = integrated_ofi(x2, w, seg)
+    assert np.allclose(out2[13:22], out[13:22])
+
+
+def test_integrated_ofi_sum10_is_clipped():
+    n = 20
+    x = np.full((n, OFI_LEVELS), OFI_CLIP)
+    x[0] = np.nan
+    out = integrated_ofi(x, np.full(OFI_LEVELS, 1.0 / OFI_LEVELS), np.zeros(n, dtype=int))
+    assert out[1, 0] == pytest.approx(OFI_CLIP)
+    assert out[5, 1] == OFI_CLIP and np.nanmax(out[:, 1]) == OFI_CLIP

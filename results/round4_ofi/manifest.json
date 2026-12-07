@@ -1,5 +1,5 @@
 {
-  "created_at": "2026-12-06T23:02:36.696906+00:00",
+  "created_at": "2026-12-06T23:45:31.538887+00:00",
   "symbol": "BTCUSDT",
   "n_rows": 588078,
   "c1": 411654,
@@ -73,9 +73,26 @@
       }
     }
   },
+  "ofi_int": {
+    "weights": [
+      0.03821760714587196,
+      0.096585571598204,
+      0.07991700553187941,
+      0.31352957375727786,
+      0.4717502419667668
+    ],
+    "explained_variance_share_pc1": 0.5269898966760698,
+    "levels": 5,
+    "fit_on": "rows covered by train windows only (finite rows)",
+    "n_train_rows": 406290,
+    "train_row_range": [
+      549,
+      411052
+    ]
+  },
   "scaler": {
     "file": "scaler.json",
-    "sha256": "a2bf6a359e1c08193ffde5e101d9dea51d7f8ba365ff8fcae2e661c00aeea8e2",
+    "sha256": "ae78d31ce837ee27f21a4dd3c3160101c8b1e3bf384c5e50e69a427ad7334dc2",
     "fit_on": "rows covered by train windows only",
     "feature_names": [
       "mid_return",
@@ -86,7 +103,9 @@
       "relative_spread",
       "ofi_l1",
       "ofi_l2_5",
-      "ofi_l1_sum10"
+      "ofi_l1_sum10",
+      "ofi_int",
+      "ofi_int_sum10"
     ],
     "mean": [
       -1.4344132762312558e-08,
@@ -97,7 +116,9 @@
       1.3434042358883864e-07,
       0.00013313142798303102,
       0.010991806912565748,
-      0.0020197084592239577
+      0.0020197084592239577,
+      0.01465143813154748,
+      0.14199944435785866
     ],
     "std": [
       7.93398361425095e-06,
@@ -108,7 +129,9 @@
       7.799571388266519e-07,
       0.2434672819317117,
       1.0077482890346245,
-      0.9447283771642334
+      0.9447283771642334,
+      0.8752300541195264,
+      2.999032937993792
     ],
     "n_rows_used": 406290,
     "row_range_used": [
@@ -503,7 +526,9 @@
       "relative_spread",
       "ofi_l1",
       "ofi_l2_5",
-      "ofi_l1_sum10"
+      "ofi_l1_sum10",
+      "ofi_int",
+      "ofi_int_sum10"
     ],
     "OFI_LEVELS": 5,
     "OFI_CLIP": 10.0

@@ -142,8 +142,23 @@ DB_FEATURE_COLUMNS = list(FEATURE_SETS["all6"])
 OFI_LEVELS = 5
 OFI_CLIP = 10.0
 OFI_SUM_WINDOW = 10
-OFI_FEATURE_COLUMNS = ["ofi_l1", "ofi_l2_5", "ofi_l1_sum10"]
-FEATURE_SETS["core3_ofi"] = FEATURE_SETS["core3"] + OFI_FEATURE_COLUMNS
+OFI_BASE_COLUMNS = ["ofi_l1", "ofi_l2_5", "ofi_l1_sum10"]
+FEATURE_SETS["core3_ofi"] = FEATURE_SETS["core3"] + OFI_BASE_COLUMNS
+
+# Integrated multi-level OFI (Cont, Cucuringu & Zhang (2023), "Cross-impact of order flow imbalance
+# in equity markets", Quantitative Finance): the first principal component of the per-level OFIs.
+# Per level i = 1..OFI_LEVELS the normalised OFI n_i(t) = e_i(t) / (Qb_i(t-1) + Qa_i(t-1)) is clipped to
+# [-OFI_CLIP, OFI_CLIP] (NaN at segment starts, 0 for a zero denominator, as for ofi_l1). export_sequences.py
+# fits PCA on the matrix of n_i over the rows covered by TRAINING windows only (the rows fit_scaler uses),
+# centred with the training mean. weights w = PC1 loadings, sign chosen so sum(w) > 0, scaled to L1 norm 1:
+#   ofi_int       = sum_i w_i * n_i(t)
+#   ofi_int_sum10 = sum of ofi_int over rows t-9 .. t inside the same segment, clipped to [-OFI_CLIP, OFI_CLIP]
+# The weights, PC1 explained-variance share and train row range are saved under "ofi_int" in
+# scaler.json and manifest.json.
+OFI_INT_COLUMNS = ["ofi_int", "ofi_int_sum10"]
+FEATURE_SETS["core3_ofi_int"] = FEATURE_SETS["core3"] + OFI_INT_COLUMNS
+
+OFI_FEATURE_COLUMNS = OFI_BASE_COLUMNS + OFI_INT_COLUMNS
 
 # Stored arrays hold DB_FEATURE_COLUMNS followed by OFI_FEATURE_COLUMNS.
 FEATURE_COLUMNS = DB_FEATURE_COLUMNS + OFI_FEATURE_COLUMNS
